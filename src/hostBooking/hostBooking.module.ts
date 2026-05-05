@@ -7,7 +7,7 @@ import { Listing, ListingSchema } from '../schemas/listing.schema';
 import { HostBookings, HostBookingSchema } from '../schemas/hostBookings.schema';
 import { Notification, NotificationSchema } from '../schemas/notifications.schema';
 import { User, UserSchema } from '../schemas/user.schema';
-import { SocketGateway } from '../socket-gateway';
+import { SocketModule } from '../socket.module';
 import { JwtModule } from '@nestjs/jwt';
 
 @Module({
@@ -16,6 +16,7 @@ import { JwtModule } from '@nestjs/jwt';
       secret: process.env.JWT_SECRET,
       signOptions: { expiresIn: '6h' },
     }),
+    SocketModule,
     MongooseModule.forFeature([
       { name: Booking.name, schema: BookingSchema },
       { name: Listing.name, schema: ListingSchema },
@@ -25,6 +26,6 @@ import { JwtModule } from '@nestjs/jwt';
     ]),
   ],
   controllers: [HostBookingsController],
-  providers: [HostBookingsService, SocketGateway],
+  providers: [HostBookingsService],
 })
 export class HostBookingsModule { }

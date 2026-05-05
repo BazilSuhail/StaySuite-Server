@@ -1,10 +1,16 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { User } from '../schemas/user.schema';
 import { FavouriteListings } from '../schemas/favouriteListing.schema';
 import { Listing } from '../schemas/listing.schema';
 import { Notification } from '../schemas/notifications.schema';
+import { pick, toPositiveInt } from '../common/query';
+
+const PROFILE_FIELDS = [
+  'username', 'fullName', 'email', 'phoneNumber', 'dob', 'profilePicture', 'bio',
+  'interests', 'languages', 'location', 'occupation', 'about', 'socialLinks',
+];
 
 @Injectable()
 export class ProfileService {
@@ -30,11 +36,19 @@ export class ProfileService {
   }
   
 
+  // Only profile fields can be changed here. role, verified, hosted_listings, password and _id are ignored.
   async updateProfile(userId: string, updateData: any): Promise<User> {
-    const updatedUser = await this.userModel
-      .findByIdAndUpdate(userId, { $set: updateData }, { new: true, runValidators: true })
-      .select('-password')
-      .exec();
+    const changes = pick<User>(updateData, PROFILE_FIELDS);
+    let updatedUser: User;
+    try {
+      updatedUser = await this.userModel
+        .findByIdAndUpdate(userId, { $set: changes }, { new: true, runValidators: true })
+        .select('-password')
+        .exec();
+    } catch (err) {
+      if (err?.code === 11000) throw new BadRequestException('That email is already in use.');
+      throw err;
+    }
 
     if (!updatedUser) {
       throw new NotFoundException('User not found');
@@ -44,6 +58,7 @@ export class ProfileService {
 
   async getFavoriteListings(userId: string, page: number = 1) {
     const pageSize = 5;
+    page = toPositiveInt(page, 1);
     const userFavorites = await this.favouriteListingsModel.findById(userId).exec();
 
     if (!userFavorites || userFavorites.favourites.length === 0) {

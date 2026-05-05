@@ -1,6 +1,7 @@
 import { Controller, Get, Put, Body, Req, Query, UseGuards } from '@nestjs/common';
 import { ProfileService } from './profile.service';
 import { JwtAuthGuard } from '../jwt-auth.guard';
+import { toPositiveInt } from '../common/query';
 
 @Controller('air-bnb/profile')
 @UseGuards(JwtAuthGuard) // Apply authentication guard
@@ -23,7 +24,7 @@ export class ProfileController {
   @Get('guest-favourites')
   async getFavoriteListings(@Req() req: any, @Query('page') page: string) {
     const userId = req.user.id;
-    return this.profileService.getFavoriteListings(userId, parseInt(page, 10));
+    return this.profileService.getFavoriteListings(userId, toPositiveInt(page, 1));
   }
 
   @Get('notifications')

@@ -3,15 +3,15 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { GuestBookingsController } from './guestBooking.controller';
 import { GuestBookingsService } from './guestBooking.service';
 
-import { Booking, BookingSchema } from 'src/schemas/booking.schema';
+import { Booking, BookingSchema } from '../schemas/booking.schema';
 import { Listing, ListingSchema } from '../schemas/listing.schema';
-import { GuestBookings, GuestBookingSchema } from 'src/schemas/guestBookings.schema';
-import { HostBookings, HostBookingSchema } from 'src/schemas/hostBookings.schema';
-import { ListingBooking, ListingBookingSchema } from 'src/schemas/listingBookings.schema';
+import { GuestBookings, GuestBookingSchema } from '../schemas/guestBookings.schema';
+import { HostBookings, HostBookingSchema } from '../schemas/hostBookings.schema';
+import { ListingBooking, ListingBookingSchema } from '../schemas/listingBookings.schema';
 
 import { JwtModule } from '@nestjs/jwt';
-import { SocketGateway } from 'src/socket-gateway';
-import { Notification, NotificationSchema } from 'src/schemas/notifications.schema';
+import { SocketModule } from '../socket.module';
+import { Notification, NotificationSchema } from '../schemas/notifications.schema';
 
 @Module({
   imports: [
@@ -19,6 +19,7 @@ import { Notification, NotificationSchema } from 'src/schemas/notifications.sche
       secret: process.env.JWT_SECRET,
       signOptions: { expiresIn: '6h' },
     }),
+    SocketModule,
     MongooseModule.forFeature([
       { name: Listing.name, schema: ListingSchema },
       { name: Booking.name, schema: BookingSchema },
@@ -29,6 +30,6 @@ import { Notification, NotificationSchema } from 'src/schemas/notifications.sche
     ]),
   ],
   controllers: [GuestBookingsController],
-  providers: [GuestBookingsService, SocketGateway],
+  providers: [GuestBookingsService],
 })
 export class GuestBookingsModule { }

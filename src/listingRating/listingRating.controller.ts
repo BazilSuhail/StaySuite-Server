@@ -1,6 +1,7 @@
 import { Controller, Post, Get, Body, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { ListingRatingService } from './listingRating.service';
 import { JwtAuthGuard } from '../jwt-auth.guard';
+import { toPositiveInt } from '../common/query';
 
 @Controller('air-bnb/listing-rating')
 export class ListingRatingController {
@@ -21,8 +22,8 @@ export class ListingRatingController {
   ) {
     return this.listingRatingService.getPaginatedReviews(
       listingId,
-      parseInt(page, 10),
-      parseInt(limit, 10),
+      toPositiveInt(page, 1),
+      toPositiveInt(limit, 5, 50),
     );
   }
 

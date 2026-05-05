@@ -38,9 +38,9 @@ Go to the project directory
 ```bash
    cd StaySuite-Server
 ```
-Then **Run** this command in your terminal to install all required dependancies:
+Install [Bun](https://bun.sh) first, then run this command to install all required dependencies:
 ```bash
-   npm install
+   bun install
 ```
 In the project directory, you can run:
 ```bash

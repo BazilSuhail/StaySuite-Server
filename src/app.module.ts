@@ -8,7 +8,7 @@ import { ListingRatingModule } from './listingRating/listingRating.module';
 import { HostListingsModule } from './hostListing/hostListing.module';
 import { ServeStaticModule } from '@nestjs/serve-static';
 import { join } from 'path';
-import { SocketGateway } from './socket-gateway';
+import { SocketModule } from './socket.module';
 import { GuestBookingsModule } from './guestBooking/guestBooking.module';
 import { HostBookingsModule } from './hostBooking/hostBooking.module';
 //const SocketGateway = require('./socket-gateway');
@@ -29,8 +29,7 @@ import { HostBookingsModule } from './hostBooking/hostBooking.module';
     HostListingsModule,
     GuestBookingsModule,
     HostBookingsModule,
+    SocketModule,
   ],
-
-  providers: [SocketGateway], // Register the SocketGateway as a provider
 })
 export class AppModule { }

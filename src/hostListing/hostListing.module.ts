@@ -5,8 +5,8 @@ import { HostListingsService } from './hostListing.service';
 import { HostListing, HostListingSchema } from '../schemas/hostListings.schema';
 import { Listing, ListingSchema } from '../schemas/listing.schema'; // Import Listing schema
 import { User, UserSchema } from '../schemas/user.schema'; // Import User schema
-import { ListingBooking, ListingBookingSchema } from 'src/schemas/listingBookings.schema';
-import { ListingReview, ListingReviewSchema } from 'src/schemas/listingReviews.schema';
+import { ListingBooking, ListingBookingSchema } from '../schemas/listingBookings.schema';
+import { ListingReview, ListingReviewSchema } from '../schemas/listingReviews.schema';
 import { JwtModule } from '@nestjs/jwt';
 
 @Module({

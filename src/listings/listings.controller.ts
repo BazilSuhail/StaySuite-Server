@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Param, Query, Body, Req, UseGuards } from '@nestjs/common';
 import { ListingsService } from './listings.service';
 import { JwtAuthGuard } from '../jwt-auth.guard';
+import { toPositiveInt } from '../common/query';
 
 @Controller('air-bnb/home')
 export class ListingsController {
@@ -8,7 +9,7 @@ export class ListingsController {
 
   @Get('listings')
   async getListings(@Query('page') page: string, @Query('limit') limit: string, @Query('category') category: string) {
-    return this.listingsService.getListings(parseInt(page, 10), parseInt(limit, 10), category);
+    return this.listingsService.getListings(toPositiveInt(page, 1), toPositiveInt(limit, 10, 100), category);
   }
 
   @Get('listings/:id')

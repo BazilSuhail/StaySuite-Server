@@ -59,8 +59,8 @@ export class HostListingsController {
   }
 
   @Put('update-listing/:id')
-  async updateListing(@Param('id') id: string, @Body() updateData: UpdateListingDto) {
-    return await this.hostListingsService.updateListing(id, updateData);
+  async updateListing(@Param('id') id: string, @Body() updateData: UpdateListingDto, @Req() req: any) {
+    return await this.hostListingsService.updateListing(id, updateData, req.user.id);
   }
 
   @Delete('delete-listing/:listingId')

@@ -1,9 +1,30 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Listing } from '../schemas/listing.schema';
 import { FavouriteListings } from '../schemas/favouriteListing.schema';
 import { User } from '../schemas/user.schema';
+import { escapeRegex, isObjectId } from '../common/query';
+
+const MAX_FILTER_RESULTS = 200;
+
+// Numeric filter values arrive as strings from the query/body. 'Any' or junk means "no filter".
+function toNumber(value: unknown): number | undefined {
+  if (value === undefined || value === null || value === '' || value === 'Any') return undefined;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+// Free-text filter: trimmed, length-capped, and escaped so it matches literally.
+function toText(value: unknown): { $regex: string; $options: string } | undefined {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  return { $regex: escapeRegex(value.trim().slice(0, 100)), $options: 'i' };
+}
+
+// Only the host's public name and join date are shown; the email is never exposed through listing routes.
+function publicHost(host: User) {
+  return { createdAt: host.createdAt, name: host.username };
+}
 
 @Injectable()
 export class ListingsService {
@@ -17,7 +38,7 @@ export class ListingsService {
     const skip = (page - 1) * limit;
     const query = category === 'All' ? {} : { category };
     const listings = await this.listingModel.find(query).skip(skip).limit(limit).exec();
-    const totalListings = await this.listingModel.countDocuments(query);
+    const totalListings = await this.listingModel.countDocuments(query).exec();
 
     return {
       listings,
@@ -27,59 +48,46 @@ export class ListingsService {
   }
 
   async getListingsByFiltersFromClient(filters: any) {
-    const {
-      title,
-      suburb,
-      country,
-      minPrice,
-      maxPrice,
-      category,
-      beds,
-      bathrooms
-    } = filters;
-  
-    console.log(filters)
+    const { title, suburb, country, minPrice, maxPrice, category, beds, bathrooms } = filters ?? {};
     const query: any = {};
-  
-    // Only add the 'title' filter if it's provided and not empty
-    if (title && title !== '') query.title = { $regex: title, $options: 'i' };
-  
-    // Only add the 'suburb' filter if it's provided and not empty
-    if (suburb && suburb !== '') query['address.suburb'] = { $regex: suburb, $options: 'i' };
-  
-    // Only add the 'country' filter if it's provided and not empty
-    if (country && country !== '') query['address.country'] = { $regex: country, $options: 'i' };
-  
-    // Handle the price filters (minPrice and maxPrice), only apply them if they are not the default
-    if ((minPrice && minPrice !== 'Any') || (maxPrice && maxPrice !== 'Any')) {
+
+    const titleQuery = toText(title);
+    // The listing schema calls its title field `name`.
+    if (titleQuery) query.name = titleQuery;
+
+    const suburbQuery = toText(suburb);
+    if (suburbQuery) query['address.suburb'] = suburbQuery;
+
+    const countryQuery = toText(country);
+    if (countryQuery) query['address.country'] = countryQuery;
+
+    const min = toNumber(minPrice);
+    const max = toNumber(maxPrice);
+    if (min !== undefined || max !== undefined) {
       query.price = {};
-      if (minPrice && minPrice !== 'Any') query.price.$gte = minPrice;
-      if (maxPrice && maxPrice !== 'Any') query.price.$lte = maxPrice;
+      if (min !== undefined) query.price.$gte = min;
+      if (max !== undefined) query.price.$lte = max;
     }
-  
-    // Only add the 'category' filter if it's provided and not empty
-    if (category && category !== '') query.category = category;
-  
-    // Only add 'beds' filter if the value is not 'Any'
-    if (beds && beds !== 'Any') query.beds = { $gte: beds };
-  
-    // Only add 'bathrooms' filter if the value is not 'Any'
-    if (bathrooms && bathrooms !== 'Any') query.bathrooms = { $gte: bathrooms };
-  
-    console.log('Final query:', query);
-  
-    // Return the filtered listings
-    const listings = await this.listingModel.find(query);
-    return listings;
+
+    if (typeof category === 'string' && category && category !== 'All') query.category = category;
+
+    // The schema field is `bedrooms`; clients send it as `beds`.
+    const bedCount = toNumber(beds);
+    if (bedCount !== undefined) query.bedrooms = { $gte: bedCount };
+
+    const bathCount = toNumber(bathrooms);
+    if (bathCount !== undefined) query.bathrooms = { $gte: bathCount };
+
+    return this.listingModel.find(query).limit(MAX_FILTER_RESULTS).exec();
   }
-  
+
   async getListingById(listingId: string, userId: string) {
-    if (!listingId) throw new BadRequestException('Invalid listing ID.');
+    if (!isObjectId(listingId)) throw new BadRequestException('Invalid listing ID.');
 
     const listing = await this.listingModel.findById(listingId).exec();
     if (!listing) throw new NotFoundException('Listing not found.');
 
-    const host = await this.userModel.findById(listing.hostID).select('createdAt username email').exec();
+    const host = await this.userModel.findById(listing.hostID).select('createdAt username').exec();
     if (!host) throw new NotFoundException('Host not found.');
 
     const favouriteListings = await this.favouriteListingsModel.findById(userId).exec();
@@ -88,34 +96,28 @@ export class ListingsService {
     return {
       listing,
       isLiked,
-      hostDetails: {
-        createdAt: host.createdAt,
-        name: host.username,
-        email: host.email,
-      },
+      hostDetails: publicHost(host),
     };
   }
 
   async getListingByIdForUsers(listingId: string) {
-    if (!listingId) throw new BadRequestException('Invalid listing ID.');
+    if (!isObjectId(listingId)) throw new BadRequestException('Invalid listing ID.');
 
     const listing = await this.listingModel.findById(listingId).exec();
     if (!listing) throw new NotFoundException('Listing not found.');
 
-    const host = await this.userModel.findById(listing.hostID).select('createdAt username email').exec();
+    const host = await this.userModel.findById(listing.hostID).select('createdAt username').exec();
     if (!host) throw new NotFoundException('Host not found.');
 
     return {
       listing,
-      hostDetails: {
-        createdAt: host.createdAt,
-        name: host.username,
-        email: host.email,
-      },
+      hostDetails: publicHost(host),
     };
   }
 
   async toggleFavoriteListing(userId: string, listingId: string) {
+    if (!isObjectId(listingId)) throw new NotFoundException('Listing not found.');
+
     const listing = await this.listingModel.findById(listingId).exec();
     if (!listing) throw new NotFoundException('Listing not found.');
 

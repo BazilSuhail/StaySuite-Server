@@ -5,6 +5,7 @@ import { Listing } from '../schemas/listing.schema';
 import { ListingReview } from '../schemas/listingReviews.schema';
 import { User } from '../schemas/user.schema';
 import { CreateReviewDto } from './dto/listingReview.dto';
+import { isObjectId } from '../common/query';
 
 @Injectable()
 export class ListingRatingService {
@@ -15,43 +16,39 @@ export class ListingRatingService {
   ) {}
 
   async addRating(userId: string, reviewData: CreateReviewDto) {
-    const { listingId, rating, review } = reviewData;
+    const { listingId, review } = reviewData;
+    // Clients may send the rating as a string; coerce before validating.
+    const rating = Number(reviewData.rating);
 
-    // Validate rating
-    if (!listingId || !rating || rating < 1 || rating > 5) {
+    if (!isObjectId(listingId) || !Number.isFinite(rating) || rating < 1 || rating > 5) {
       throw new BadRequestException('Invalid data. Rating must be between 1 and 5.');
     }
+    if (typeof review !== 'string' || !review.trim()) {
+      throw new BadRequestException('A review text is required.');
+    }
 
-    // Check if listing review exists
+    const listing = await this.listingModel.findById(listingId).exec();
+    if (!listing) throw new NotFoundException('Listing not found.');
+
     let listingReview = await this.listingReviewModel.findById(listingId).exec();
-
     if (!listingReview) {
       listingReview = new this.listingReviewModel({ _id: listingId, reviews: [], averageRating: 0 });
     }
 
-    // Add new review
-    const newReview = {
+    listingReview.reviews.push({
       rating: parseFloat(rating.toFixed(2)),
       review,
-      userID: new Types.ObjectId(userId), // Convert string to ObjectId
-      date: new Date(), // Add required date field
-    };
+      userID: new Types.ObjectId(userId),
+      date: new Date(),
+    });
 
-    listingReview.reviews.push(newReview);
-
-    // Calculate the average rating
+    // Average over all reviews, stored on both the review doc and the listing.
     const totalRatings = listingReview.reviews.length;
     const totalScore = listingReview.reviews.reduce((sum, rev) => sum + rev.rating, 0);
     listingReview.averageRating = parseFloat((totalScore / totalRatings).toFixed(2));
 
-    // Update listing's average rating
-    const listingDocument = await this.listingModel.findById(listingId).exec();
-    if (listingDocument) {
-      listingDocument.rating = listingReview.averageRating;
-      await listingDocument.save();
-    }
-
-    // Save the review
+    listing.rating = listingReview.averageRating;
+    await listing.save();
     await listingReview.save();
 
     return {
