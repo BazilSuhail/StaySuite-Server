@@ -301,6 +301,13 @@ describe('Guest booking flow (client payload shape)', () => {
       .expect(201);
     const bookingId = String(booked.body.booking._id);
 
+    // Finalize needs an approved booking; the host approves it first (as the web host page does).
+    await request(app.getHttpServer())
+      .put('/air-bnb/manage-bookings/update-booking-status')
+      .set('Authorization', `Bearer ${host.token}`)
+      .send({ bookingID: bookingId, status: 'approved' })
+      .expect(200);
+
     await request(app.getHttpServer())
       .post('/air-bnb/reservation/finalize-booking')
       .set('Authorization', `Bearer ${other.token}`)
@@ -317,7 +324,7 @@ describe('Guest booking flow (client payload shape)', () => {
       .post('/air-bnb/reservation/finalize-booking')
       .set('Authorization', `Bearer ${guest.token}`)
       .send({ bookingId })
-      .expect(400);
+      .expect(409);
 
     const history = await request(app.getHttpServer())
       .get('/air-bnb/reservation/reservations-history')
@@ -560,5 +567,214 @@ describe('Registration validation', () => {
       .post('/air-bnb/auth/register')
       .send({ fullName: 'x', role: 'Guest' })
       .expect(400);
+  });
+});
+
+describe('Booking state integrity (Phase 3)', () => {
+  const models = () => ({
+    booking: app.get(getModelToken('Booking')),
+    listing: app.get(getModelToken('Listing')),
+    guestBookings: app.get(getModelToken('GuestBookings')),
+  });
+
+  async function createBooking(
+    guest: { token: string },
+    host: { id: string },
+    listingId: string,
+    checkIn: string,
+    checkOut: string,
+  ) {
+    const res = await request(app.getHttpServer())
+      .post('/air-bnb/reservation/create-booking')
+      .set('Authorization', `Bearer ${guest.token}`)
+      .send(bookingPayload(listingId, host.id, checkIn, checkOut))
+      .expect(201);
+    return String(res.body.booking._id);
+  }
+
+  function setStatus(
+    host: { token: string },
+    bookingId: string,
+    status: string,
+  ) {
+    return request(app.getHttpServer())
+      .put('/air-bnb/manage-bookings/update-booking-status')
+      .set('Authorization', `Bearer ${host.token}`)
+      .send({ bookingID: bookingId, status });
+  }
+
+  function finalize(guest: { token: string }, bookingId: string) {
+    return request(app.getHttpServer())
+      .post('/air-bnb/reservation/finalize-booking')
+      .set('Authorization', `Bearer ${guest.token}`)
+      .send({ bookingId });
+  }
+
+  // The notifications route answers 404 until the user has one; that counts as zero.
+  async function guestNotificationCount(guest: { token: string }) {
+    const res = await request(app.getHttpServer())
+      .get('/air-bnb/profile/notifications')
+      .set('Authorization', `Bearer ${guest.token}`);
+    expect([200, 404]).toContain(res.status);
+    return res.status === 200 ? res.body.length : 0;
+  }
+
+  async function counts(listingId: string, guestId: string) {
+    const m = models();
+    const listing = await m.listing.findById(listingId).lean().exec();
+    const guest = await m.guestBookings.findById(guestId).lean().exec();
+    return {
+      made: listing.bookingsMade ?? 0,
+      history: guest?.bookingHistory?.length ?? 0,
+    };
+  }
+
+  it('finalize rejects a pending booking with 400 and writes nothing', async () => {
+    const host = await register('Host');
+    const guest = await register('Guest');
+    const listingId = await publish(host);
+    const bookingId = await createBooking(
+      guest,
+      host,
+      listingId,
+      '2028-01-01',
+      '2028-01-03',
+    );
+    const before = await counts(listingId, guest.id);
+
+    await finalize(guest, bookingId).expect(400);
+
+    expect(await counts(listingId, guest.id)).toEqual(before);
+  });
+
+  it('finalize rejects a rejected booking with 400 and writes nothing', async () => {
+    const host = await register('Host');
+    const guest = await register('Guest');
+    const listingId = await publish(host);
+    const bookingId = await createBooking(
+      guest,
+      host,
+      listingId,
+      '2028-02-01',
+      '2028-02-03',
+    );
+    await setStatus(host, bookingId, 'rejected').expect(200);
+    const before = await counts(listingId, guest.id);
+
+    await finalize(guest, bookingId).expect(400);
+
+    expect(await counts(listingId, guest.id)).toEqual(before);
+  });
+
+  it('two concurrent finalize calls: one succeeds, the other is 409, counts rise by exactly 1', async () => {
+    const host = await register('Host');
+    const guest = await register('Guest');
+    const listingId = await publish(host);
+    const bookingId = await createBooking(
+      guest,
+      host,
+      listingId,
+      '2028-03-01',
+      '2028-03-03',
+    );
+    await setStatus(host, bookingId, 'approved').expect(200);
+    const before = await counts(listingId, guest.id);
+
+    const [a, b] = await Promise.all([
+      finalize(guest, bookingId),
+      finalize(guest, bookingId),
+    ]);
+    const codes = [a.status, b.status].sort();
+    expect(codes[0]).toBeLessThan(300);
+    expect(codes[1]).toBe(409);
+
+    const after = await counts(listingId, guest.id);
+    expect(after.made - before.made).toBe(1);
+    expect(after.history - before.history).toBe(1);
+  });
+
+  it('a second sequential finalize returns 409 and does not count again', async () => {
+    const host = await register('Host');
+    const guest = await register('Guest');
+    const listingId = await publish(host);
+    const bookingId = await createBooking(
+      guest,
+      host,
+      listingId,
+      '2028-04-01',
+      '2028-04-03',
+    );
+    await setStatus(host, bookingId, 'approved').expect(200);
+    await finalize(guest, bookingId).expect(201);
+    const before = await counts(listingId, guest.id);
+
+    await finalize(guest, bookingId).expect(409);
+
+    expect(await counts(listingId, guest.id)).toEqual(before);
+  });
+
+  it('host status: completed -> pending is 400 and the booking keeps its status', async () => {
+    const host = await register('Host');
+    const guest = await register('Guest');
+    const listingId = await publish(host);
+    const bookingId = await createBooking(
+      guest,
+      host,
+      listingId,
+      '2028-05-01',
+      '2028-05-03',
+    );
+    await models()
+      .booking.updateOne({ _id: bookingId }, { status: 'completed' })
+      .exec();
+
+    await setStatus(host, bookingId, 'pending').expect(400);
+
+    const doc = await models().booking.findById(bookingId).lean().exec();
+    expect(doc.status).toBe('completed');
+  });
+
+  it('host status: rejected -> confirmed is 400 and the booking stays rejected', async () => {
+    const host = await register('Host');
+    const guest = await register('Guest');
+    const listingId = await publish(host);
+    const bookingId = await createBooking(
+      guest,
+      host,
+      listingId,
+      '2028-06-01',
+      '2028-06-03',
+    );
+    await setStatus(host, bookingId, 'rejected').expect(200);
+
+    await setStatus(host, bookingId, 'confirmed').expect(400);
+
+    const doc = await models().booking.findById(bookingId).lean().exec();
+    expect(doc.status).toBe('rejected');
+  });
+
+  it('host status: pending -> confirmed and pending -> rejected succeed and notify the guest', async () => {
+    const host = await register('Host');
+    const guest = await register('Guest');
+    const listingId = await publish(host);
+
+    for (const [next, count] of [
+      ['confirmed', 1],
+      ['rejected', 1],
+    ] as const) {
+      const bookingId = await createBooking(
+        guest,
+        host,
+        listingId,
+        next === 'confirmed' ? '2028-07-01' : '2028-07-10',
+        next === 'confirmed' ? '2028-07-03' : '2028-07-12',
+      );
+      const before = await guestNotificationCount(guest);
+
+      const res = await setStatus(host, bookingId, next).expect(200);
+      expect(res.body.status).toBe(next);
+
+      expect((await guestNotificationCount(guest)) - before).toBe(count);
+    }
   });
 });

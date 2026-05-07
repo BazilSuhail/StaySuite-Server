@@ -1,4 +1,10 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Booking } from '../schemas/booking.schema';
@@ -10,15 +16,31 @@ import { SocketGateway } from '../socket-gateway';
 import { isObjectId } from '../common/query';
 
 const UPSERT = { upsert: true, setDefaultsOnInsert: true };
-const BOOKING_STATUSES = ['pending', 'confirmed', 'approved', 'rejected', 'completed'];
+const BOOKING_STATUSES = [
+  'pending',
+  'confirmed',
+  'approved',
+  'rejected',
+  'completed',
+];
+// State machine for host status changes. Product decision (AUDIT.md section 7, decision 13): confirm before shipping.
+const ALLOWED_STATUS_CHANGES: Record<string, string[]> = {
+  pending: ['confirmed', 'approved', 'rejected'],
+  confirmed: ['completed'],
+  approved: ['completed'],
+  rejected: [],
+  completed: [],
+};
 
 @Injectable()
 export class HostBookingsService {
   constructor(
     @InjectModel(Booking.name) private readonly bookingModel: Model<Booking>,
     @InjectModel(Listing.name) private readonly listingModel: Model<Listing>,
-    @InjectModel(HostBookings.name) private readonly hostBookingModel: Model<HostBookings>,
-    @InjectModel(Notification.name) private readonly notificationModel: Model<Notification>,
+    @InjectModel(HostBookings.name)
+    private readonly hostBookingModel: Model<HostBookings>,
+    @InjectModel(Notification.name)
+    private readonly notificationModel: Model<Notification>,
     @InjectModel(User.name) private readonly userModel: Model<User>,
     private readonly socketGateway: SocketGateway,
   ) {}
@@ -33,7 +55,10 @@ export class HostBookingsService {
         const booking = await this.bookingModel.findById(bookingId).exec();
         if (!booking) return null;
 
-        const listing = await this.listingModel.findById(booking.listingId).select('name property_type').exec();
+        const listing = await this.listingModel
+          .findById(booking.listingId)
+          .select('name property_type')
+          .exec();
         return {
           ...booking.toObject(),
           listingDetails: listing,
@@ -46,18 +71,41 @@ export class HostBookingsService {
 
   // Only the host who owns the booking's listing can change its status.
   async updateBookingStatus(bookingID: string, status: string, hostId: string) {
-    if (!BOOKING_STATUSES.includes(status)) throw new BadRequestException('Invalid booking status.');
+    if (!BOOKING_STATUSES.includes(status))
+      throw new BadRequestException('Invalid booking status.');
 
-    const existing = isObjectId(bookingID) ? await this.bookingModel.findById(bookingID).exec() : null;
+    const existing = isObjectId(bookingID)
+      ? await this.bookingModel.findById(bookingID).exec()
+      : null;
     if (!existing) throw new NotFoundException('Booking not found.');
 
-    const listing = await this.listingModel.findById(existing.listingId).select('hostID address').exec();
+    const listing = await this.listingModel
+      .findById(existing.listingId)
+      .select('hostID address')
+      .exec();
     if (!listing) throw new NotFoundException('Listing not found.');
-    if (String(listing.hostID) !== hostId) throw new ForbiddenException('You can only update bookings on your own listings.');
+    if (String(listing.hostID) !== hostId)
+      throw new ForbiddenException(
+        'You can only update bookings on your own listings.',
+      );
+    if (!ALLOWED_STATUS_CHANGES[existing.status]?.includes(status))
+      throw new BadRequestException('Invalid status change.');
 
-    const updatedBooking = await this.bookingModel.findByIdAndUpdate(bookingID, { status }, { new: true }).exec();
+    // Conditional write: fails (null) if another request changed the status since we read it.
+    const updatedBooking = await this.bookingModel
+      .findOneAndUpdate(
+        { _id: bookingID, status: existing.status },
+        { status },
+        { new: true },
+      )
+      .exec();
+    if (!updatedBooking)
+      throw new ConflictException('Booking status changed, please refresh.');
 
-    const host = await this.userModel.findById(hostId).select('username').exec();
+    const host = await this.userModel
+      .findById(hostId)
+      .select('username')
+      .exec();
     const newCheckIn = new Date(updatedBooking.checkIn).toDateString();
     const newCheckOut = new Date(updatedBooking.checkOut).toDateString();
 
@@ -73,8 +121,12 @@ export class HostBookingsService {
     };
 
     const guestId = String(updatedBooking.userID);
+    await this.notificationModel.updateOne(
+      { _id: guestId },
+      { $push: { notifications: message } },
+      UPSERT,
+    );
     this.socketGateway.sendMessageToUser(guestId, message);
-    await this.notificationModel.updateOne({ _id: guestId }, { $push: { notifications: message } }, UPSERT);
 
     return updatedBooking;
   }
@@ -84,12 +136,24 @@ export class HostBookingsService {
     if (!isObjectId(userId)) throw new NotFoundException('User not found.');
 
     if (userId !== requesterId) {
-      const hostListingIds = await this.listingModel.find({ hostID: requesterId }).distinct('_id').exec();
-      const related = await this.bookingModel.exists({ userID: userId, listingId: { $in: hostListingIds } });
-      if (!related) throw new ForbiddenException('You can only view guests who booked your listings.');
+      const hostListingIds = await this.listingModel
+        .find({ hostID: requesterId })
+        .distinct('_id')
+        .exec();
+      const related = await this.bookingModel.exists({
+        userID: userId,
+        listingId: { $in: hostListingIds },
+      });
+      if (!related)
+        throw new ForbiddenException(
+          'You can only view guests who booked your listings.',
+        );
     }
 
-    const user = await this.userModel.findById(userId).select('location username email bio socialLinks').exec();
+    const user = await this.userModel
+      .findById(userId)
+      .select('location username email bio socialLinks')
+      .exec();
     if (!user) throw new NotFoundException('User not found.');
 
     return {
@@ -102,15 +166,33 @@ export class HostBookingsService {
   }
 
   // Booking + listing summary: visible to the guest who made it or the host of the listing.
-  async getBookingDetailsForNotification(bookingId: string, requesterId: string) {
-    const booking = isObjectId(bookingId) ? await this.bookingModel.findById(bookingId).exec() : null;
+  async getBookingDetailsForNotification(
+    bookingId: string,
+    requesterId: string,
+  ) {
+    const booking = isObjectId(bookingId)
+      ? await this.bookingModel.findById(bookingId).exec()
+      : null;
     if (!booking) throw new NotFoundException('Booking not found.');
 
-    const listing = await this.listingModel.findById(booking.listingId).select('name property_type hostID').exec();
+    const listing = await this.listingModel
+      .findById(booking.listingId)
+      .select('name property_type hostID')
+      .exec();
     const isGuest = String(booking.userID) === requesterId;
     const isHost = listing && String(listing.hostID) === requesterId;
-    if (!isGuest && !isHost) throw new ForbiddenException('You do not have access to this booking.');
+    if (!isGuest && !isHost)
+      throw new ForbiddenException('You do not have access to this booking.');
 
-    return { booking, listing: listing ? { name: listing.name, property_type: listing.property_type, _id: listing._id } : null };
+    return {
+      booking,
+      listing: listing
+        ? {
+            name: listing.name,
+            property_type: listing.property_type,
+            _id: listing._id,
+          }
+        : null,
+    };
   }
 }

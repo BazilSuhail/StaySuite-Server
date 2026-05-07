@@ -113,23 +113,29 @@ export class GuestBookingsService {
     const bookingId = String(booking._id);
     const hostId = String(listing.hostID);
 
-    await Promise.all([
-      this.listingBookingModel.updateOne(
-        { _id: listingId },
-        { $push: { bookings: bookingId } },
-        UPSERT,
-      ),
-      this.guestBookingModel.updateOne(
-        { _id: userId },
-        { $push: { bookings: bookingId } },
-        UPSERT,
-      ),
-      this.hostBookingModel.updateOne(
-        { _id: hostId },
-        { $push: { bookings: bookingId }, $inc: { bookingsMade: 1 } },
-        UPSERT,
-      ),
-    ]);
+    try {
+      await Promise.all([
+        this.listingBookingModel.updateOne(
+          { _id: listingId },
+          { $push: { bookings: bookingId } },
+          UPSERT,
+        ),
+        this.guestBookingModel.updateOne(
+          { _id: userId },
+          { $push: { bookings: bookingId } },
+          UPSERT,
+        ),
+        this.hostBookingModel.updateOne(
+          { _id: hostId },
+          { $push: { bookings: bookingId }, $inc: { bookingsMade: 1 } },
+          UPSERT,
+        ),
+      ]);
+    } catch (error) {
+      // Without this, the saved booking would block its dates but appear in no list.
+      await this.bookingModel.deleteOne({ _id: booking._id }).exec();
+      throw error;
+    }
 
     const message = {
       message: 'Your Listing has a new reservation',
@@ -220,13 +226,27 @@ export class GuestBookingsService {
       );
     }
 
-    const guestBooking = await this.guestBookingModel.findById(userId).exec();
-    if (!guestBooking || !guestBooking.bookings.includes(String(booking._id))) {
-      throw new BadRequestException('Booking is already finalized.');
+    // The web host page sets 'approved' and the guest page offers finalize only for it; 'confirmed' is also accepted.
+    const FINALIZABLE_STATUSES = ['approved', 'confirmed'];
+    if (!FINALIZABLE_STATUSES.includes(booking.status)) {
+      throw new BadRequestException('Only approved bookings can be finalized.');
     }
 
     const listing = await this.listingModel.findById(booking.listingId).exec();
     if (!listing) throw new NotFoundException('Listing not found');
+
+    // Guarded claim: only one concurrent caller can set finalized, so the writes below run once.
+    const claimed = await this.bookingModel
+      .findOneAndUpdate(
+        {
+          _id: booking._id,
+          status: { $in: FINALIZABLE_STATUSES },
+          finalized: { $ne: true },
+        },
+        { $set: { finalized: true } },
+      )
+      .exec();
+    if (!claimed) throw new ConflictException('Booking was already finalized.');
 
     const bookingObject = {
       listingId: booking.listingId,

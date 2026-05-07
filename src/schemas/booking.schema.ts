@@ -6,10 +6,20 @@ export class Booking extends Document {
   @Prop({ type: MongooseSchema.Types.ObjectId, auto: true })
   _id: Types.ObjectId;
 
-  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Listing', required: true, index: true })
+  @Prop({
+    type: MongooseSchema.Types.ObjectId,
+    ref: 'Listing',
+    required: true,
+    index: true,
+  })
   listingId: MongooseSchema.Types.ObjectId;
 
-  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'User', required: true, index: true })
+  @Prop({
+    type: MongooseSchema.Types.ObjectId,
+    ref: 'User',
+    required: true,
+    index: true,
+  })
   userID: MongooseSchema.Types.ObjectId;
 
   @Prop({ type: Date, required: true })
@@ -34,7 +44,11 @@ export class Booking extends Document {
   @Prop({ type: Number, required: true })
   totalAmount: number;
 
-  @Prop({ type: String, enum: ['pending', 'paid', 'failed'], default: 'pending' })
+  @Prop({
+    type: String,
+    enum: ['pending', 'paid', 'failed'],
+    default: 'pending',
+  })
   paymentStatus: string;
 
   @Prop({ type: String, default: '' })
@@ -46,6 +60,10 @@ export class Booking extends Document {
     default: 'pending',
   })
   status: string;
+
+  // Set once by finalizeBooking; optional so existing documents still load.
+  @Prop({ type: Boolean })
+  finalized?: boolean;
 }
 
 export const BookingSchema = SchemaFactory.createForClass(Booking);
