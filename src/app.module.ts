@@ -1,17 +1,16 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { MongooseModule } from '@nestjs/mongoose';
-import { AuthModule } from './auth/auth.module';
-import { ProfileModule } from './profile/profile.module';
-import { ListingsModule } from './listings/listings.module';
-import { ListingRatingModule } from './listingRating/listingRating.module';
-import { HostListingsModule } from './hostListing/hostListing.module';
+import { DatabaseModule } from './database/database.module';
+import { AuthModule } from './modules/auth/auth.module';
+import { ProfileModule } from './modules/profile/profile.module';
+import { ListingsModule } from './modules/listings/listings.module';
+import { ListingRatingModule } from './modules/listing-ratings/listing-rating.module';
+import { HostListingsModule } from './modules/host-listings/host-listing.module';
 import { ServeStaticModule } from '@nestjs/serve-static';
 import { join } from 'path';
-import { SocketModule } from './socket.module';
-import { GuestBookingsModule } from './guestBooking/guestBooking.module';
-import { HostBookingsModule } from './hostBooking/hostBooking.module';
-//const SocketGateway = require('./socket-gateway');
+import { SocketModule } from './modules/realtime/socket.module';
+import { GuestBookingsModule } from './modules/guest-bookings/guest-booking.module';
+import { HostBookingsModule } from './modules/host-bookings/host-booking.module';
 
 @Module({
   imports: [
@@ -20,8 +19,8 @@ import { HostBookingsModule } from './hostBooking/hostBooking.module';
       serveRoot: '/listing-images', // Optional: Prefix path for static assets
     }),
     ConfigModule.forRoot({ isGlobal: true }), // Load .env globally
-    MongooseModule.forRoot(process.env.MONGODB_URI), // Connect to MongoDB
-    
+    DatabaseModule, // Connect to MongoDB
+
     AuthModule,
     ProfileModule,
     ListingsModule,
@@ -32,4 +31,4 @@ import { HostBookingsModule } from './hostBooking/hostBooking.module';
     SocketModule,
   ],
 })
-export class AppModule { }
+export class AppModule {}

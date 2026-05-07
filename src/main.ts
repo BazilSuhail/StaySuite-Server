@@ -1,13 +1,14 @@
+import 'dotenv/config'; // must stay the first import: AppModule reads process.env at import time
+import { mkdirSync } from 'fs';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
-import * as dotenv from 'dotenv';
-import { validateJwtSecret } from './config/validate-env';
-import { allowedOrigins } from './common/cors-origins';
+import { validateJwtSecret } from './config/env';
+import { allowedOrigins } from './config/cors-origins';
 
-// Load environment variables
-dotenv.config();
 // Fail fast at startup if the JWT secret is missing (value is not logged).
 validateJwtSecret(process.env.JWT_SECRET);
+// Multer writes uploads to ./listing_images; create it so a fresh checkout works.
+mkdirSync('listing_images', { recursive: true });
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -19,7 +20,7 @@ async function bootstrap() {
     credentials: true, // Allow cookies and credentials
   });
 
-  //app.use('/listing_images', express.static(path.join(__dirname, '..', 'listing_images')));
+  app.enableShutdownHooks();
 
   const port = process.env.PORT || 3001; // Use environment variable or default to 3001
   await app.listen(port);

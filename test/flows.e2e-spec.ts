@@ -76,7 +76,7 @@ beforeAll(async () => {
   process.env.MONGODB_URI = mongod.getUri();
   process.env.JWT_SECRET = 'test-secret';
   process.env.SERVER_URL = 'http://localhost:3001/';
-  // Phase 5: pin the login throttle so a developer .env cannot change the limits under test.
+  // Pin the login throttle so a developer .env cannot change the limits under test.
   process.env.LOGIN_MAX_ATTEMPTS = '5';
   process.env.LOGIN_WINDOW_MS = String(15 * 60 * 1000);
   // Required after env is set: AppModule reads MONGODB_URI at import time.
@@ -87,8 +87,9 @@ beforeAll(async () => {
   }).compile();
   app = moduleRef.createNestApplication();
   await app.init();
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { HostBookings } = require('../src/schemas/hostBookings.schema');
+  const { HostBookings } =
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require('../src/database/schemas/host-bookings.schema');
   HostBookingsModel = moduleRef.get(getModelToken(HostBookings.name));
 });
 
@@ -573,7 +574,7 @@ describe('Registration validation', () => {
   });
 });
 
-describe('Booking state integrity (Phase 3)', () => {
+describe('Booking state integrity', () => {
   const models = () => ({
     booking: app.get(getModelToken('Booking')),
     listing: app.get(getModelToken('Listing')),
@@ -782,7 +783,7 @@ describe('Booking state integrity (Phase 3)', () => {
   });
 });
 
-describe('Listing and review safety (Phase 4)', () => {
+describe('Listing and review safety', () => {
   const bookingModel = () => app.get(getModelToken('Booking'));
 
   it('review routes return 404 for an invalid listing id, not 500', async () => {
@@ -842,7 +843,7 @@ describe('Listing and review safety (Phase 4)', () => {
   });
 });
 
-describe('Login and password hardening (Phase 5)', () => {
+describe('Login and password hardening', () => {
   // Every case uses its own email, so the per-email throttle state is never shared between tests.
   async function registerUser(email: string, password = 'secret123') {
     await request(app.getHttpServer())
@@ -916,7 +917,7 @@ describe('Login and password hardening (Phase 5)', () => {
   });
 });
 
-describe('Input typing (Phase 6)', () => {
+describe('Input typing', () => {
   it('a category query given as an object returns 400 and not every listing', async () => {
     const host = await register('Host');
     await publish(host);
