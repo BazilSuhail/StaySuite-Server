@@ -9,7 +9,7 @@ export class User extends Document {
   @Prop({ unique: true, lowercase: true, trim: true })
   email: string;
 
-  @Prop({ minlength: 6 })
+  @Prop()
   password: string;
 
   @Prop({ default: '03000000000' })
@@ -83,7 +83,8 @@ export class User extends Document {
           typeof v.linkedin === 'string'
         );
       },
-      message: 'Social links should have facebook, instagram, and linkedin as strings.',
+      message:
+        'Social links should have facebook, instagram, and linkedin as strings.',
     },
   })
   socialLinks: { facebook: string; instagram: string; linkedin: string };
@@ -91,7 +92,11 @@ export class User extends Document {
   @Prop({ default: false })
   verified: boolean;
 
-  @Prop({ type: mongoose.Schema.Types.ObjectId, ref: 'HostListing', default: null })
+  @Prop({
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'HostListing',
+    default: null,
+  })
   hosted_listings: mongoose.Schema.Types.ObjectId;
 
   // Explicitly define createdAt and updatedAt as part of the model

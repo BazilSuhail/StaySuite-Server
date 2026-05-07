@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import { AuthService } from './auth.service';
 
@@ -20,7 +20,7 @@ describe('AuthService.login', () => {
     const { service } = makeService({ _id: 'u1', role: 'Guest' });
     await expect(
       service.login({ email: 'legacy@example.com', password: 'whatever' }),
-    ).rejects.toThrow(new BadRequestException('Invalid credentials'));
+    ).rejects.toThrow(new UnauthorizedException('Invalid credentials'));
   });
 
   it('returns the same error for an unknown email as for a wrong password', async () => {
@@ -39,8 +39,8 @@ describe('AuthService.login', () => {
       .login({ email: 'nobody@example.com', password: 'bad-password' })
       .catch((e) => e);
 
-    expect(wrong).toBeInstanceOf(BadRequestException);
-    expect(unknown).toBeInstanceOf(BadRequestException);
+    expect(wrong).toBeInstanceOf(UnauthorizedException);
+    expect(unknown).toBeInstanceOf(UnauthorizedException);
     expect(unknown.getResponse()).toEqual(wrong.getResponse());
     expect(unknown.getStatus()).toBe(wrong.getStatus());
   });

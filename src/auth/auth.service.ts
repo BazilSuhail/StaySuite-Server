@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -8,6 +12,14 @@ import { User } from '../schemas/user.schema';
 
 // Compared against when the email is unknown or has no hash, so response time does not reveal which emails exist.
 const DUMMY_HASH = bcrypt.hashSync(randomBytes(16).toString('hex'), 10);
+
+const GENERIC_REGISTER_ERROR = 'Could not create account with these details.';
+
+// Length is counted in UTF-8 bytes, the unit bcrypt truncates on.
+function isValidPasswordLength(password: string): boolean {
+  const bytes = Buffer.byteLength(password, 'utf8');
+  return bytes >= 8 && bytes <= 72;
+}
 
 @Injectable()
 export class AuthService {
@@ -25,6 +37,12 @@ export class AuthService {
     if (!email || typeof password !== 'string' || !password) {
       throw new BadRequestException('Email and password are required.');
     }
+    // bcrypt ignores bytes past 72, so a longer password would silently match a shorter one.
+    if (!isValidPasswordLength(password)) {
+      throw new BadRequestException(
+        'Password must be between 8 and 72 characters.',
+      );
+    }
     if (typeof fullName !== 'string' || !fullName.trim()) {
       throw new BadRequestException('Full name is required.');
     }
@@ -33,7 +51,7 @@ export class AuthService {
 
     const existingUser = await this.userModel.findOne({ email }).exec();
     if (existingUser) {
-      throw new BadRequestException('User already exists');
+      throw new BadRequestException(GENERIC_REGISTER_ERROR);
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
@@ -49,7 +67,7 @@ export class AuthService {
       await newUser.save();
     } catch (err) {
       if (err?.code === 11000)
-        throw new BadRequestException('User already exists');
+        throw new BadRequestException(GENERIC_REGISTER_ERROR);
       throw err;
     }
     return { message: 'User registered successfully' };
@@ -61,8 +79,13 @@ export class AuthService {
         ? loginDto.email.trim().toLowerCase()
         : '';
     const password = loginDto?.password;
-    if (!email || typeof password !== 'string') {
-      throw new BadRequestException('Invalid credentials');
+    // Over-length passwords can never match (bcrypt truncates), so reject them before hashing.
+    if (
+      !email ||
+      typeof password !== 'string' ||
+      Buffer.byteLength(password, 'utf8') > 72
+    ) {
+      throw new UnauthorizedException('Invalid credentials');
     }
 
     const user = await this.userModel.findOne({ email }).exec();
@@ -72,7 +95,7 @@ export class AuthService {
       user?.password || DUMMY_HASH,
     );
     if (!user || !user.password || !isPasswordValid) {
-      throw new BadRequestException('Invalid credentials');
+      throw new UnauthorizedException('Invalid credentials');
     }
 
     const token = this.jwtService.sign(

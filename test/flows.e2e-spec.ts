@@ -76,6 +76,9 @@ beforeAll(async () => {
   process.env.MONGODB_URI = mongod.getUri();
   process.env.JWT_SECRET = 'test-secret';
   process.env.SERVER_URL = 'http://localhost:3001/';
+  // Phase 5: pin the login throttle so a developer .env cannot change the limits under test.
+  process.env.LOGIN_MAX_ATTEMPTS = '5';
+  process.env.LOGIN_WINDOW_MS = String(15 * 60 * 1000);
   // Required after env is set: AppModule reads MONGODB_URI at import time.
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { AppModule } = require('../src/app.module');
@@ -836,5 +839,79 @@ describe('Listing and review safety (Phase 4)', () => {
       .set('Authorization', `Bearer ${guest.token}`)
       .send({ listingId, rating: 4, review: 'x'.repeat(1001) })
       .expect(400);
+  });
+});
+
+describe('Login and password hardening (Phase 5)', () => {
+  // Every case uses its own email, so the per-email throttle state is never shared between tests.
+  async function registerUser(email: string, password = 'secret123') {
+    await request(app.getHttpServer())
+      .post('/air-bnb/auth/register')
+      .send({ email, password, fullName: 'Hardening Test', role: 'Guest' })
+      .expect(201);
+  }
+
+  function login(email: string, password: string) {
+    return request(app.getHttpServer())
+      .post('/air-bnb/auth/login')
+      .send({ email, password });
+  }
+
+  it('wrong password returns 401 with "Invalid credentials"', async () => {
+    const email = `wrongpw-${uniq()}@test.dev`;
+    await registerUser(email);
+    const res = await login(email, 'not-the-password').expect(401);
+    expect(res.body.message).toBe('Invalid credentials');
+  });
+
+  it('unknown email returns 401 with the same "Invalid credentials" body', async () => {
+    const email = `nobody-${uniq()}@test.dev`;
+    const res = await login(email, 'secret123').expect(401);
+    expect(res.body.message).toBe('Invalid credentials');
+  });
+
+  it('the sixth wrong login for the same email returns 429', async () => {
+    const email = `throttle-${uniq()}@test.dev`;
+    await registerUser(email);
+    for (let i = 0; i < 5; i++) {
+      await login(email, 'wrong-password').expect(401);
+    }
+    await login(email, 'wrong-password').expect(429);
+  });
+
+  it('a successful login after two failures resets the counter', async () => {
+    const email = `reset-${uniq()}@test.dev`;
+    await registerUser(email);
+    await login(email, 'wrong-password').expect(401);
+    await login(email, 'wrong-password').expect(401);
+    await login(email, 'secret123').expect(201);
+    // After the reset, five more failures are allowed; only the sixth is throttled.
+    for (let i = 0; i < 5; i++) {
+      await login(email, 'wrong-password').expect(401);
+    }
+    await login(email, 'wrong-password').expect(429);
+  });
+
+  it('register with a 7-character password returns 400 with the length message', async () => {
+    const email = `short-${uniq()}@test.dev`;
+    const res = await request(app.getHttpServer())
+      .post('/air-bnb/auth/register')
+      .send({ email, password: 'secret1', fullName: 'Short Pw', role: 'Guest' })
+      .expect(400);
+    expect(res.body.message).toBe(
+      'Password must be between 8 and 72 characters.',
+    );
+  });
+
+  it('register with an existing email returns 400 with the generic message', async () => {
+    const email = `dupe-${uniq()}@test.dev`;
+    await registerUser(email);
+    const res = await request(app.getHttpServer())
+      .post('/air-bnb/auth/register')
+      .send({ email, password: 'secret123', fullName: 'Dupe', role: 'Guest' })
+      .expect(400);
+    expect(res.body.message).toBe(
+      'Could not create account with these details.',
+    );
   });
 });
