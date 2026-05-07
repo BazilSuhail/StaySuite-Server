@@ -1,4 +1,13 @@
-import { Controller, Post, Get, Body, Param, Query, Req, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Get,
+  Body,
+  Param,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { ListingRatingService } from './listingRating.service';
 import { JwtAuthGuard } from '../jwt-auth.guard';
 import { toPositiveInt } from '../common/query';

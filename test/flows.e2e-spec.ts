@@ -778,3 +778,63 @@ describe('Booking state integrity (Phase 3)', () => {
     }
   });
 });
+
+describe('Listing and review safety (Phase 4)', () => {
+  const bookingModel = () => app.get(getModelToken('Booking'));
+
+  it('review routes return 404 for an invalid listing id, not 500', async () => {
+    await request(app.getHttpServer())
+      .get('/air-bnb/listing-rating/get-reviews/not-an-id')
+      .expect(404);
+    await request(app.getHttpServer())
+      .get('/air-bnb/listing-rating/rating-review-count/not-an-id')
+      .expect(404);
+  });
+
+  it('updating a listing with a non-numeric price gives 400', async () => {
+    const host = await register('Host');
+    const listingId = await publish(host);
+    await request(app.getHttpServer())
+      .put(`/air-bnb/hosting/update-listing/${listingId}`)
+      .set('Authorization', `Bearer ${host.token}`)
+      .send({ price: 'abc' })
+      .expect(400);
+  });
+
+  it('deleting a listing rejects its pending booking and removes it from the host list', async () => {
+    const host = await register('Host');
+    const guest = await register('Guest');
+    const listingId = await publish(host);
+    const booked = await request(app.getHttpServer())
+      .post('/air-bnb/reservation/create-booking')
+      .set('Authorization', `Bearer ${guest.token}`)
+      .send(bookingPayload(listingId, host.id, '2028-09-01', '2028-09-03'))
+      .expect(201);
+    const bookingId = String(booked.body.booking._id);
+
+    await request(app.getHttpServer())
+      .delete(`/air-bnb/hosting/delete-listing/${listingId}`)
+      .set('Authorization', `Bearer ${host.token}`)
+      .expect(200);
+
+    const doc = await bookingModel().findById(bookingId).lean().exec();
+    expect(doc.status).toBe('rejected');
+
+    const hosted = await request(app.getHttpServer())
+      .get('/air-bnb/hosting/hosted-listings')
+      .set('Authorization', `Bearer ${host.token}`)
+      .expect(200);
+    expect(hosted.body.map((l: any) => String(l._id))).not.toContain(listingId);
+  });
+
+  it('a review with text longer than 1000 characters gives 400', async () => {
+    const host = await register('Host');
+    const guest = await register('Guest');
+    const listingId = await publish(host);
+    await request(app.getHttpServer())
+      .post('/air-bnb/listing-rating/add-review')
+      .set('Authorization', `Bearer ${guest.token}`)
+      .send({ listingId, rating: 4, review: 'x'.repeat(1001) })
+      .expect(400);
+  });
+});

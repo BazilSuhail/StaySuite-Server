@@ -1,25 +1,39 @@
-import { Controller, Post, Get, Put, Delete, Param, Body, UseGuards, Req, UseInterceptors } from '@nestjs/common';
+import {
+  BadRequestException,
+  Controller,
+  Post,
+  Get,
+  Put,
+  Delete,
+  Param,
+  Body,
+  UseGuards,
+  Req,
+  UseInterceptors,
+} from '@nestjs/common';
 import { HostListingsService } from './hostListing.service';
 import { JwtAuthGuard } from '../jwt-auth.guard'; // Assuming you have an auth guard
 import { multerConfig } from '../multer.config';
-import { FileFieldsInterceptor, FilesInterceptor } from '@nestjs/platform-express';
+import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { CreateListingWithImagesDto } from './dto/createListingImages.dto';
 import { CreateListingDto } from './dto/createListing.dto';
 import { UpdateListingDto } from './dto/updateListing.dto';
 
-
 @Controller('air-bnb/hosting')
 @UseGuards(JwtAuthGuard)
 export class HostListingsController {
-  constructor(private readonly hostListingsService: HostListingsService) { }
+  constructor(private readonly hostListingsService: HostListingsService) {}
 
   @Post('add-listing')
-  async addListing(@Req() req: any, @Body() createListingDto: CreateListingDto) {
+  async addListing(
+    @Req() req: any,
+    @Body() createListingDto: CreateListingDto,
+  ) {
     const userId = req.user.id;
     return await this.hostListingsService.addListing(createListingDto, userId);
   }
 
-  // @Post('add-listing-with-images')  
+  // @Post('add-listing-with-images')
   // @UseInterceptors(FilesInterceptor('placeImage', 5, multerConfig))
 
   @Post('add-listing-with-images')
@@ -33,14 +47,23 @@ export class HostListingsController {
       multerConfig,
     ),
   )
-  async addListingWithImages(@Req() req: any, @Body() createListingDto: CreateListingWithImagesDto) {
+  async addListingWithImages(
+    @Req() req: any,
+    @Body() createListingDto: CreateListingWithImagesDto,
+  ) {
     const userId = req.user.id;
     // Handle image paths
-    const files = req.files;
+    const files = req.files ?? {};
+    const placeImage = files['placeImage']?.[0];
+    const coverImage = files['coverImage']?.[0];
+    if (!placeImage) throw new BadRequestException('Place image is required.');
+    if (!coverImage) throw new BadRequestException('Cover image is required.');
     const images = {
-      placePicture: `${process.env.SERVER_URL}listing-images/${files['placeImage'][0].filename}`,
-      coverPicture: `${process.env.SERVER_URL}listing-images/${files['coverImage'][0].filename}`,
-      additionalPictures: files['additionalImages'].map((file) => `${process.env.SERVER_URL}listing-images/${file.filename}`),
+      placePicture: `${process.env.SERVER_URL}listing-images/${placeImage.filename}`,
+      coverPicture: `${process.env.SERVER_URL}listing-images/${coverImage.filename}`,
+      additionalPictures: (files['additionalImages'] ?? []).map(
+        (file) => `${process.env.SERVER_URL}listing-images/${file.filename}`,
+      ),
     };
 
     /*const images = {
@@ -59,8 +82,16 @@ export class HostListingsController {
   }
 
   @Put('update-listing/:id')
-  async updateListing(@Param('id') id: string, @Body() updateData: UpdateListingDto, @Req() req: any) {
-    return await this.hostListingsService.updateListing(id, updateData, req.user.id);
+  async updateListing(
+    @Param('id') id: string,
+    @Body() updateData: UpdateListingDto,
+    @Req() req: any,
+  ) {
+    return await this.hostListingsService.updateListing(
+      id,
+      updateData,
+      req.user.id,
+    );
   }
 
   @Delete('delete-listing/:listingId')

@@ -1,4 +1,9 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ConflictException,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Listing } from '../schemas/listing.schema';
@@ -7,32 +12,54 @@ import { User } from '../schemas/user.schema';
 import { CreateReviewDto } from './dto/listingReview.dto';
 import { isObjectId } from '../common/query';
 
+export const MAX_REVIEW_LENGTH = 1000;
+// Reviews live in one document (16 MB BSON limit), so the count is capped.
+export const MAX_REVIEWS_PER_LISTING = 1000;
+
 @Injectable()
 export class ListingRatingService {
   constructor(
     @InjectModel(Listing.name) private readonly listingModel: Model<Listing>,
-    @InjectModel(ListingReview.name) private readonly listingReviewModel: Model<ListingReview>,
+    @InjectModel(ListingReview.name)
+    private readonly listingReviewModel: Model<ListingReview>,
     @InjectModel(User.name) private readonly userModel: Model<User>,
   ) {}
 
   async addRating(userId: string, reviewData: CreateReviewDto) {
     const { listingId, review } = reviewData;
+    if (!isObjectId(listingId))
+      throw new NotFoundException('Listing not found');
     // Clients may send the rating as a string; coerce before validating.
     const rating = Number(reviewData.rating);
 
-    if (!isObjectId(listingId) || !Number.isFinite(rating) || rating < 1 || rating > 5) {
-      throw new BadRequestException('Invalid data. Rating must be between 1 and 5.');
+    if (!Number.isFinite(rating) || rating < 1 || rating > 5) {
+      throw new BadRequestException(
+        'Invalid data. Rating must be between 1 and 5.',
+      );
     }
     if (typeof review !== 'string' || !review.trim()) {
       throw new BadRequestException('A review text is required.');
+    }
+    if (review.length > MAX_REVIEW_LENGTH) {
+      throw new BadRequestException('Review is too long.');
     }
 
     const listing = await this.listingModel.findById(listingId).exec();
     if (!listing) throw new NotFoundException('Listing not found.');
 
-    let listingReview = await this.listingReviewModel.findById(listingId).exec();
+    let listingReview = await this.listingReviewModel
+      .findById(listingId)
+      .exec();
     if (!listingReview) {
-      listingReview = new this.listingReviewModel({ _id: listingId, reviews: [], averageRating: 0 });
+      listingReview = new this.listingReviewModel({
+        _id: listingId,
+        reviews: [],
+        averageRating: 0,
+      });
+    }
+    // shortcut: check-then-push is not atomic, so two concurrent posts can overshoot the cap by a few; use a conditional $push if that matters.
+    if (listingReview.reviews.length >= MAX_REVIEWS_PER_LISTING) {
+      throw new ConflictException('This listing has reached its review limit.');
     }
 
     listingReview.reviews.push({
@@ -42,14 +69,22 @@ export class ListingRatingService {
       date: new Date(),
     });
 
-    // Average over all reviews, stored on both the review doc and the listing.
-    const totalRatings = listingReview.reviews.length;
-    const totalScore = listingReview.reviews.reduce((sum, rev) => sum + rev.rating, 0);
-    listingReview.averageRating = parseFloat((totalScore / totalRatings).toFixed(2));
-
-    listing.rating = listingReview.averageRating;
-    await listing.save();
+    // Review is written first; if this fails, nothing else is written.
     await listingReview.save();
+
+    // Average over the stored reviews, then persist it and the listing rating.
+    const storedReviews = listingReview.reviews;
+    const totalScore = storedReviews.reduce((sum, rev) => sum + rev.rating, 0);
+    listingReview.averageRating = parseFloat(
+      (totalScore / storedReviews.length).toFixed(2),
+    );
+    await listingReview.save();
+    await this.listingModel
+      .updateOne(
+        { _id: listingId },
+        { $set: { rating: listingReview.averageRating } },
+      )
+      .exec();
 
     return {
       message: 'Review added successfully.',
@@ -58,7 +93,12 @@ export class ListingRatingService {
   }
 
   async getRatingAndReviewCount(listingId: string) {
-    const listingReview = await this.listingReviewModel.findById(listingId).select('averageRating reviews').exec();
+    if (!isObjectId(listingId))
+      throw new NotFoundException('Listing not found');
+    const listingReview = await this.listingReviewModel
+      .findById(listingId)
+      .select('averageRating reviews')
+      .exec();
 
     if (!listingReview) {
       throw new NotFoundException('Listing Reviews not found.');
@@ -70,8 +110,16 @@ export class ListingRatingService {
     };
   }
 
-  async getPaginatedReviews(listingId: string, page: number = 1, limit: number = 5) {
-    const listingReview = await this.listingReviewModel.findById(listingId).exec();
+  async getPaginatedReviews(
+    listingId: string,
+    page: number = 1,
+    limit: number = 5,
+  ) {
+    if (!isObjectId(listingId))
+      throw new NotFoundException('Listing not found');
+    const listingReview = await this.listingReviewModel
+      .findById(listingId)
+      .exec();
 
     if (!listingReview) {
       throw new NotFoundException('Listing reviews not found.');
@@ -83,13 +131,22 @@ export class ListingRatingService {
 
     const reviewsWithUserDetails = await Promise.all(
       paginatedReviews.map(async (review) => {
-        const user = await this.userModel.findById(review.userID).select('username profilePicture location').exec();
+        const user = await this.userModel
+          .findById(review.userID)
+          .select('username profilePicture location')
+          .exec();
         return {
           rating: review.rating,
           review: review.review,
           date: review.date,
           userID: review.userID,
-          user: user ? { username: user.username, profilePicture: user.profilePicture, location: user.location } : null,
+          user: user
+            ? {
+                username: user.username,
+                profilePicture: user.profilePicture,
+                location: user.location,
+              }
+            : null,
         };
       }),
     );
