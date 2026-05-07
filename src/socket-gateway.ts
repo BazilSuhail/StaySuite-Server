@@ -7,16 +7,12 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import { Server, Socket } from 'socket.io';
 import { SocketConnections } from './socket-connections';
+import { allowedOrigins } from './common/cors-origins';
 
 type OriginEnv = { FRONTEND_URL?: string; LOCAL_FRONTEND_URL?: string };
 
 // Read at connection time only: main.ts loads dotenv after this module is imported.
-export function allowedSocketOrigins(env: OriginEnv = process.env): string[] {
-  const origins = [env.FRONTEND_URL, env.LOCAL_FRONTEND_URL].filter(
-    (o): o is string => !!o,
-  );
-  return origins.length ? origins : ['http://localhost:5173']; // same fallback as main.ts
-}
+export const allowedSocketOrigins = allowedOrigins;
 
 // No Origin header (React Native app, server-to-server) is allowed; unlisted browser origins are refused.
 export function isAllowedSocketOrigin(

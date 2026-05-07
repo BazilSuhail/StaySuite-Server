@@ -113,28 +113,47 @@ export class GuestBookingsService {
     const bookingId = String(booking._id);
     const hostId = String(listing.hostID);
 
-    try {
-      await Promise.all([
+    // allSettled: every write has finished before compensating, so no late push can follow the pull.
+    const writes = await Promise.allSettled([
+      this.listingBookingModel.updateOne(
+        { _id: listingId },
+        { $push: { bookings: bookingId } },
+        UPSERT,
+      ),
+      this.guestBookingModel.updateOne(
+        { _id: userId },
+        { $push: { bookings: bookingId } },
+        UPSERT,
+      ),
+      this.hostBookingModel.updateOne(
+        { _id: hostId },
+        { $push: { bookings: bookingId }, $inc: { bookingsMade: 1 } },
+        UPSERT,
+      ),
+    ]);
+    const failure = writes.find((write) => write.status === 'rejected');
+    if (failure) {
+      // Without this, the saved booking would block its dates, or user lists would keep a dead id.
+      const hostCounted = writes[2].status === 'fulfilled';
+      await Promise.allSettled([
+        this.bookingModel.deleteOne({ _id: booking._id }).exec(),
         this.listingBookingModel.updateOne(
           { _id: listingId },
-          { $push: { bookings: bookingId } },
-          UPSERT,
+          { $pull: { bookings: bookingId } },
         ),
         this.guestBookingModel.updateOne(
           { _id: userId },
-          { $push: { bookings: bookingId } },
-          UPSERT,
+          { $pull: { bookings: bookingId } },
         ),
         this.hostBookingModel.updateOne(
           { _id: hostId },
-          { $push: { bookings: bookingId }, $inc: { bookingsMade: 1 } },
-          UPSERT,
+          {
+            $pull: { bookings: bookingId },
+            ...(hostCounted ? { $inc: { bookingsMade: -1 } } : {}),
+          },
         ),
       ]);
-    } catch (error) {
-      // Without this, the saved booking would block its dates but appear in no list.
-      await this.bookingModel.deleteOne({ _id: booking._id }).exec();
-      throw error;
+      throw (failure as PromiseRejectedResult).reason;
     }
 
     const message = {
@@ -180,23 +199,30 @@ export class GuestBookingsService {
     const guestBookings = await this.guestBookingModel.findById(userId).exec();
     const ids = guestBookings?.bookings ?? [];
 
-    const bookingsDetails = await Promise.all(
-      ids.map(async (bookingId) => {
-        const booking = await this.bookingModel.findById(bookingId).exec();
-        if (!booking) return null;
+    // One query per collection instead of two per booking; the list order is kept.
+    const validIds = ids.filter(isObjectId);
+    const bookings = await this.bookingModel
+      .find({ _id: { $in: validIds } })
+      .exec();
+    const bookingById = new Map(bookings.map((b) => [String(b._id), b]));
+    const listings = await this.listingModel
+      .find({ _id: { $in: bookings.map((b) => b.listingId) } })
+      .select('name property_type bedrooms bathrooms')
+      .exec();
+    const listingById = new Map(listings.map((l) => [String(l._id), l]));
 
-        const listing = await this.listingModel
-          .findById(booking.listingId)
-          .select('name property_type bedrooms bathrooms')
-          .exec();
-        return {
-          ...booking.toObject(),
-          listing: listing ? listing.toObject() : null,
-        };
-      }),
-    );
-
-    return { bookings: bookingsDetails.filter((b) => b !== null) };
+    return {
+      bookings: validIds
+        .map((bookingId) => bookingById.get(String(bookingId)))
+        .filter((booking) => booking !== undefined)
+        .map((booking) => {
+          const listing = listingById.get(String(booking.listingId));
+          return {
+            ...booking.toObject(),
+            listing: listing ? listing.toObject() : null,
+          };
+        }),
+    };
   }
 
   // Get booking history for a guest

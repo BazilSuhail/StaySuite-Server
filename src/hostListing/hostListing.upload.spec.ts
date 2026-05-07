@@ -76,6 +76,59 @@ describe('HostListingsController upload validation', () => {
     expect(existsSync(extra.path)).toBe(false);
   });
 
+  it('deletes uploaded files when a required image is missing', async () => {
+    const place = await storeFile('place.jpg', JPEG_BYTES, 'image/jpeg');
+    const req = { user: { id: 'u1' }, files: { placeImage: [place] } };
+
+    await expect(
+      controller.addListingWithImages(req, {} as any),
+    ).rejects.toThrow('Cover image is required.');
+    expect(existsSync(place.path)).toBe(false);
+  });
+
+  it('returns 400 and deletes all files when a file cannot be read', async () => {
+    const place = await storeFile('place.jpg', JPEG_BYTES, 'image/jpeg');
+    const cover = await storeFile('cover.jpg', JPEG_BYTES, 'image/jpeg');
+    const missing = {
+      filename: 'gone.jpg',
+      path: join(dir, 'gone.jpg'),
+      mimetype: 'image/jpeg',
+    };
+    const req = {
+      user: { id: 'u1' },
+      files: {
+        placeImage: [place],
+        coverImage: [cover],
+        additionalImages: [missing],
+      },
+    };
+
+    await expect(
+      controller.addListingWithImages(req, {} as any),
+    ).rejects.toThrow(
+      new BadRequestException('Uploaded file could not be read.'),
+    );
+    expect(existsSync(place.path)).toBe(false);
+    expect(existsSync(cover.path)).toBe(false);
+  });
+
+  it('deletes uploaded files when the service fails, and rethrows', async () => {
+    const place = await storeFile('place.jpg', JPEG_BYTES, 'image/jpeg');
+    const cover = await storeFile('cover.jpg', JPEG_BYTES, 'image/jpeg');
+    const failure = new Error('write failed');
+    service.addListing.mockRejectedValue(failure);
+    const req = {
+      user: { id: 'u1' },
+      files: { placeImage: [place], coverImage: [cover] },
+    };
+
+    await expect(controller.addListingWithImages(req, {} as any)).rejects.toBe(
+      failure,
+    );
+    expect(existsSync(place.path)).toBe(false);
+    expect(existsSync(cover.path)).toBe(false);
+  });
+
   it('passes a valid image upload through to the service', async () => {
     const place = await storeFile('place.jpg', JPEG_BYTES, 'image/jpeg');
     const cover = await storeFile('cover.jpg', JPEG_BYTES, 'image/jpeg');

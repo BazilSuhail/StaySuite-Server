@@ -67,3 +67,5 @@ export class Booking extends Document {
 }
 
 export const BookingSchema = SchemaFactory.createForClass(Booking);
+// Serves the overlap query in createBooking (equality on listingId and status, ranges on the dates).
+BookingSchema.index({ listingId: 1, checkIn: 1, checkOut: 1, status: 1 });

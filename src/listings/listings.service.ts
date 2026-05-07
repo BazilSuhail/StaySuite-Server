@@ -167,34 +167,49 @@ export class ListingsService {
       )
       .exec();
     const isFavorite = !!removed;
-    const doc = removed ?? (await this.addFavourite(userId, listingId));
+    let favorites: string[];
+    let countDelta: number;
+    if (removed) {
+      favorites = removed.favourites;
+      countDelta = -1;
+    } else {
+      const before = await this.addFavourite(userId, listingId);
+      // Only the request whose pre-image lacked the listing really added it, so concurrent first adds count once.
+      const alreadyThere = !!before?.favourites.includes(listingId);
+      favorites = alreadyThere
+        ? before.favourites
+        : [...(before?.favourites ?? []), listingId];
+      countDelta = alreadyThere ? 0 : 1;
+    }
 
     // $inc keeps the count correct under concurrent toggles; a removal never takes it below 0.
-    await this.listingModel
-      .updateOne(
-        isFavorite
-          ? { _id: listingId, favourite_count: { $gt: 0 } }
-          : { _id: listingId },
-        { $inc: { favourite_count: isFavorite ? -1 : 1 } },
-      )
-      .exec();
+    if (countDelta !== 0) {
+      await this.listingModel
+        .updateOne(
+          isFavorite
+            ? { _id: listingId, favourite_count: { $gt: 0 } }
+            : { _id: listingId },
+          { $inc: { favourite_count: countDelta } },
+        )
+        .exec();
+    }
 
     return {
       message: isFavorite
         ? 'Listing removed from favorites.'
         : 'Listing added to favorites.',
-      favorites: doc.favourites,
+      favorites,
     };
   }
 
-  // Upsert creates the favourites document on a first favourite. Two first-time requests can race to insert and one gets E11000; the retry then updates the existing document.
+  // Upsert creates the favourites document on a first favourite and returns the document as it was before (null when created). Two first-time requests can race to insert and one gets E11000; the retry then updates the existing document.
   private async addFavourite(userId: string, listingId: string) {
     const add = () =>
       this.favouriteListingsModel
         .findOneAndUpdate(
           { _id: userId },
           { $addToSet: { favourites: listingId } },
-          { upsert: true, new: true },
+          { upsert: true, returnDocument: 'before' },
         )
         .exec();
     try {

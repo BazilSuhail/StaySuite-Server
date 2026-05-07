@@ -57,16 +57,28 @@ export class HostListingsController {
     const files = req.files ?? {};
     const placeImage = files['placeImage']?.[0];
     const coverImage = files['coverImage']?.[0];
-    if (!placeImage) throw new BadRequestException('Place image is required.');
-    if (!coverImage) throw new BadRequestException('Cover image is required.');
     const allFiles = Object.values(
       files as Record<string, { path: string; mimetype: string }[]>,
     ).flat();
-    const sniffed = await Promise.all(
-      allFiles.map((file) => sniffFileOnDisk(file.path, file.mimetype)),
-    );
+    const discard = () =>
+      removeFiles(allFiles.map((file) => file.path)).catch(() => undefined);
+    if (!placeImage || !coverImage) {
+      await discard();
+      throw new BadRequestException(
+        !placeImage ? 'Place image is required.' : 'Cover image is required.',
+      );
+    }
+    let sniffed: boolean[];
+    try {
+      sniffed = await Promise.all(
+        allFiles.map((file) => sniffFileOnDisk(file.path, file.mimetype)),
+      );
+    } catch {
+      await discard();
+      throw new BadRequestException('Uploaded file could not be read.');
+    }
     if (!sniffed.every(Boolean)) {
-      await removeFiles(allFiles.map((file) => file.path));
+      await discard();
       throw new BadRequestException('Uploaded file is not a valid image.');
     }
     const images = {
@@ -83,7 +95,13 @@ export class HostListingsController {
       additionalPictures: req.files['additionalImages'].map(file => file.path),
     };*/
     const updatedDto = { ...createListingDto, images };
-    return await this.hostListingsService.addListing(updatedDto, userId);
+    try {
+      return await this.hostListingsService.addListing(updatedDto, userId);
+    } catch (error) {
+      // Any failure (forbidden host, rolled-back write) leaves the stored images unreferenced.
+      await discard();
+      throw error;
+    }
   }
 
   @Get('hosted-listings')

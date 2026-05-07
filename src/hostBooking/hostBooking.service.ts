@@ -50,23 +50,23 @@ export class HostBookingsService {
     const hostedBookings = await this.hostBookingModel.findById(hostId).exec();
     if (!hostedBookings) return [];
 
-    const enrichedBookings = await Promise.all(
-      hostedBookings.bookings.map(async (bookingId) => {
-        const booking = await this.bookingModel.findById(bookingId).exec();
-        if (!booking) return null;
+    // One query per collection instead of two per booking; the list order is kept.
+    const ids = hostedBookings.bookings.filter(isObjectId);
+    const bookings = await this.bookingModel.find({ _id: { $in: ids } }).exec();
+    const bookingById = new Map(bookings.map((b) => [String(b._id), b]));
+    const listings = await this.listingModel
+      .find({ _id: { $in: bookings.map((b) => b.listingId) } })
+      .select('name property_type')
+      .exec();
+    const listingById = new Map(listings.map((l) => [String(l._id), l]));
 
-        const listing = await this.listingModel
-          .findById(booking.listingId)
-          .select('name property_type')
-          .exec();
-        return {
-          ...booking.toObject(),
-          listingDetails: listing,
-        };
-      }),
-    );
-
-    return enrichedBookings.filter((booking) => booking !== null);
+    return ids
+      .map((bookingId) => bookingById.get(String(bookingId)))
+      .filter((booking) => booking !== undefined)
+      .map((booking) => ({
+        ...booking.toObject(),
+        listingDetails: listingById.get(String(booking.listingId)) ?? null,
+      }));
   }
 
   // Only the host who owns the booking's listing can change its status.

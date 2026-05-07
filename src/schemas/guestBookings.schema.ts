@@ -6,7 +6,7 @@ export class GuestBookings extends Document {
   @Prop({
     type: [
       {
-        listingId: { type: MongooseSchema.Types.ObjectId, ref: 'Listings' },
+        listingId: { type: MongooseSchema.Types.ObjectId, ref: 'Listing' },
         listingImage: { type: String },
         listingSuburb: { type: String },
         listingCountry: { type: String },

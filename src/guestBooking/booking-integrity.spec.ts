@@ -101,6 +101,48 @@ describe('createBooking compensation (DB7)', () => {
     expect(deleteMethods.some((fn) => fn.mock.calls.length > 0)).toBe(true);
   });
 
+  it('pulls the dead booking id from guest, host and listing lists and undoes the host count', async () => {
+    const m = build();
+    m.guestBookingModel.updateOne
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValue({});
+
+    await expect(
+      m.service.createBooking(createDto as any, 'g1'),
+    ).rejects.toThrow('boom');
+
+    const pull = { $pull: { bookings: BOOKING_ID } };
+    expect(m.listingBookingModel.updateOne).toHaveBeenCalledWith(
+      { _id: LISTING_ID },
+      pull,
+    );
+    expect(m.guestBookingModel.updateOne).toHaveBeenCalledWith(
+      { _id: 'g1' },
+      pull,
+    );
+    // The host write succeeded, so its counter is rolled back too.
+    expect(m.hostBookingModel.updateOne).toHaveBeenCalledWith(
+      { _id: 'h1' },
+      { $pull: { bookings: BOOKING_ID }, $inc: { bookingsMade: -1 } },
+    );
+  });
+
+  it('does not decrement the host counter when the host write itself failed', async () => {
+    const m = build();
+    m.hostBookingModel.updateOne
+      .mockImplementationOnce(() => Promise.reject(new Error('boom')))
+      .mockImplementation(() => query({}));
+
+    await expect(
+      m.service.createBooking(createDto as any, 'g1'),
+    ).rejects.toThrow('boom');
+
+    expect(m.hostBookingModel.updateOne).toHaveBeenLastCalledWith(
+      { _id: 'h1' },
+      { $pull: { bookings: BOOKING_ID } },
+    );
+  });
+
   it('does not send the host notification when an upsert fails', async () => {
     const m = build();
     m.guestBookingModel.updateOne.mockRejectedValue(new Error('boom'));

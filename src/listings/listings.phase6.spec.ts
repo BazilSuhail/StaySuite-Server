@@ -73,7 +73,7 @@ describe('ListingsService.toggleFavoriteListing atomic toggle (Phase 6)', () => 
     const { service, favouriteListingsModel, listingModel } = makeService();
     favouriteListingsModel.findOneAndUpdate
       .mockReturnValueOnce(query(null)) // $pull filter did not match
-      .mockReturnValueOnce(query({ favourites: [LISTING_ID] })); // upsert result
+      .mockReturnValueOnce(query(null)); // upsert created the document: no pre-image
 
     const res = await service.toggleFavoriteListing(USER_ID, LISTING_ID);
 
@@ -87,7 +87,7 @@ describe('ListingsService.toggleFavoriteListing atomic toggle (Phase 6)', () => 
       2,
       { _id: USER_ID },
       { $addToSet: { favourites: LISTING_ID } },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: 'before' },
     );
     expect(listingModel.updateOne).toHaveBeenCalledWith(
       { _id: LISTING_ID },
@@ -123,6 +123,33 @@ describe('ListingsService.toggleFavoriteListing atomic toggle (Phase 6)', () => 
     });
   });
 
+  it('does not increment the count when the pre-image already holds the listing (concurrent add)', async () => {
+    const { service, favouriteListingsModel, listingModel } = makeService();
+    favouriteListingsModel.findOneAndUpdate
+      .mockReturnValueOnce(query(null)) // $pull filter did not match
+      .mockReturnValueOnce(query({ favourites: ['x', LISTING_ID] })); // another request added it first
+
+    const res = await service.toggleFavoriteListing(USER_ID, LISTING_ID);
+
+    expect(listingModel.updateOne).not.toHaveBeenCalled();
+    expect(res).toEqual({
+      message: 'Listing added to favorites.',
+      favorites: ['x', LISTING_ID],
+    });
+  });
+
+  it('appends the listing to the pre-image favourites and increments once', async () => {
+    const { service, favouriteListingsModel, listingModel } = makeService();
+    favouriteListingsModel.findOneAndUpdate
+      .mockReturnValueOnce(query(null))
+      .mockReturnValueOnce(query({ favourites: ['x'] }));
+
+    const res = await service.toggleFavoriteListing(USER_ID, LISTING_ID);
+
+    expect(listingModel.updateOne).toHaveBeenCalledTimes(1);
+    expect(res.favorites).toEqual(['x', LISTING_ID]);
+  });
+
   it('retries the $addToSet once on E11000 and does not throw', async () => {
     const { service, favouriteListingsModel } = makeService();
     const dup = Object.assign(new Error('E11000 duplicate key error'), {
@@ -135,7 +162,7 @@ describe('ListingsService.toggleFavoriteListing atomic toggle (Phase 6)', () => 
           throw dup;
         }),
       }) // first insert races
-      .mockReturnValueOnce(query({ favourites: [LISTING_ID] })); // retry succeeds
+      .mockReturnValueOnce(query({ favourites: [] })); // retry succeeds, pre-image empty
 
     const res = await service.toggleFavoriteListing(USER_ID, LISTING_ID);
 
@@ -144,7 +171,7 @@ describe('ListingsService.toggleFavoriteListing atomic toggle (Phase 6)', () => 
       3,
       { _id: USER_ID },
       { $addToSet: { favourites: LISTING_ID } },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: 'before' },
     );
     expect(res.favorites).toEqual([LISTING_ID]);
   });

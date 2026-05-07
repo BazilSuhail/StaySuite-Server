@@ -47,32 +47,52 @@ export class ListingRatingService {
     const listing = await this.listingModel.findById(listingId).exec();
     if (!listing) throw new NotFoundException('Listing not found.');
 
-    let listingReview = await this.listingReviewModel
-      .findById(listingId)
-      .exec();
-    if (!listingReview) {
-      listingReview = new this.listingReviewModel({
-        _id: listingId,
-        reviews: [],
-        averageRating: 0,
-      });
-    }
-    // shortcut: check-then-push is not atomic, so two concurrent posts can overshoot the cap by a few; use a conditional $push if that matters.
-    if (listingReview.reviews.length >= MAX_REVIEWS_PER_LISTING) {
-      throw new ConflictException('This listing has reached its review limit.');
-    }
-
-    listingReview.reviews.push({
+    const entry = {
       rating: parseFloat(rating.toFixed(2)),
       review,
       userID: new Types.ObjectId(userId),
       date: new Date(),
-    });
+    };
+    // One conditional update: the size check and the push cannot interleave, so the cap holds under concurrency.
+    const push = () =>
+      this.listingReviewModel
+        .findOneAndUpdate(
+          {
+            _id: listingId,
+            $expr: {
+              $lt: [
+                { $size: { $ifNull: ['$reviews', []] } },
+                MAX_REVIEWS_PER_LISTING,
+              ],
+            },
+          },
+          { $push: { reviews: entry } },
+          { new: true },
+        )
+        .exec();
+    let listingReview = await push();
+    if (
+      !listingReview &&
+      !(await this.listingReviewModel.exists({ _id: listingId }).exec())
+    ) {
+      // Listings created before review documents existed have none; create it, then push again.
+      await this.listingReviewModel
+        .updateOne(
+          { _id: listingId },
+          { $setOnInsert: { reviews: [], averageRating: 0 } },
+          { upsert: true },
+        )
+        .exec()
+        .catch((err) => {
+          if (err?.code !== 11000) throw err; // a concurrent request created it first
+        });
+      listingReview = await push();
+    }
+    if (!listingReview) {
+      throw new ConflictException('This listing has reached its review limit.');
+    }
 
-    // Review is written first; if this fails, nothing else is written.
-    await listingReview.save();
-
-    // Average over the stored reviews, then persist it and the listing rating.
+    // Average over the stored reviews (the review itself is already written), then persist it and the listing rating.
     const storedReviews = listingReview.reviews;
     const totalScore = storedReviews.reduce((sum, rev) => sum + rev.rating, 0);
     listingReview.averageRating = parseFloat(
@@ -129,27 +149,29 @@ export class ListingRatingService {
     const endIndex = startIndex + limit;
     const paginatedReviews = listingReview.reviews.slice(startIndex, endIndex);
 
-    const reviewsWithUserDetails = await Promise.all(
-      paginatedReviews.map(async (review) => {
-        const user = await this.userModel
-          .findById(review.userID)
-          .select('username profilePicture location')
-          .exec();
-        return {
-          rating: review.rating,
-          review: review.review,
-          date: review.date,
-          userID: review.userID,
-          user: user
-            ? {
-                username: user.username,
-                profilePicture: user.profilePicture,
-                location: user.location,
-              }
-            : null,
-        };
-      }),
-    );
+    // One user query for the whole page instead of one per review.
+    const users = await this.userModel
+      .find({ _id: { $in: paginatedReviews.map((r) => r.userID) } })
+      .select('username profilePicture location')
+      .exec();
+    const userById = new Map(users.map((u) => [String(u._id), u]));
+
+    const reviewsWithUserDetails = paginatedReviews.map((review) => {
+      const user = userById.get(String(review.userID));
+      return {
+        rating: review.rating,
+        review: review.review,
+        date: review.date,
+        userID: review.userID,
+        user: user
+          ? {
+              username: user.username,
+              profilePicture: user.profilePicture,
+              location: user.location,
+            }
+          : null,
+      };
+    });
 
     return {
       reviews: reviewsWithUserDetails,
