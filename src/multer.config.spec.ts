@@ -3,7 +3,11 @@ import { multerConfig } from './multer.config';
 describe('upload filter', () => {
   const run = (mimetype: string) =>
     new Promise<{ err: any; ok: boolean }>((resolve) =>
-      (multerConfig as any).fileFilter({}, { mimetype }, (err: any, ok: boolean) => resolve({ err, ok })),
+      (multerConfig as any).fileFilter(
+        {},
+        { mimetype },
+        (err: any, ok: boolean) => resolve({ err, ok }),
+      ),
     );
 
   it('accepts image MIME types', async () => {
@@ -14,5 +18,18 @@ describe('upload filter', () => {
     const res = await run('text/html');
     expect(res.ok).toBe(false);
     expect(res.err).toBeDefined();
+  });
+
+  it('rejects Object.prototype keys, which a plain-object lookup would wrongly accept', async () => {
+    for (const key of [
+      'constructor',
+      '__proto__',
+      'toString',
+      'hasOwnProperty',
+    ]) {
+      const res = await run(key);
+      expect(res.ok).toBe(false);
+      expect(res.err).toBeDefined();
+    }
   });
 });

@@ -14,6 +14,7 @@ import {
 import { HostListingsService } from './hostListing.service';
 import { JwtAuthGuard } from '../jwt-auth.guard'; // Assuming you have an auth guard
 import { multerConfig } from '../multer.config';
+import { removeFiles, sniffFileOnDisk } from '../common/image-sniff';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { CreateListingWithImagesDto } from './dto/createListingImages.dto';
 import { CreateListingDto } from './dto/createListing.dto';
@@ -58,6 +59,16 @@ export class HostListingsController {
     const coverImage = files['coverImage']?.[0];
     if (!placeImage) throw new BadRequestException('Place image is required.');
     if (!coverImage) throw new BadRequestException('Cover image is required.');
+    const allFiles = Object.values(
+      files as Record<string, { path: string; mimetype: string }[]>,
+    ).flat();
+    const sniffed = await Promise.all(
+      allFiles.map((file) => sniffFileOnDisk(file.path, file.mimetype)),
+    );
+    if (!sniffed.every(Boolean)) {
+      await removeFiles(allFiles.map((file) => file.path));
+      throw new BadRequestException('Uploaded file is not a valid image.');
+    }
     const images = {
       placePicture: `${process.env.SERVER_URL}listing-images/${placeImage.filename}`,
       coverPicture: `${process.env.SERVER_URL}listing-images/${coverImage.filename}`,

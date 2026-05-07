@@ -915,3 +915,49 @@ describe('Login and password hardening (Phase 5)', () => {
     );
   });
 });
+
+describe('Input typing (Phase 6)', () => {
+  it('a category query given as an object returns 400 and not every listing', async () => {
+    const host = await register('Host');
+    await publish(host);
+    const res = await request(app.getHttpServer())
+      .get('/air-bnb/home/listings?category[$ne]=x')
+      .expect(400);
+    expect(res.body.message).toBe('Invalid category.');
+  });
+
+  it('a valid string category still returns 200 and only that category', async () => {
+    const host = await register('Host');
+    await publish(host);
+    const res = await request(app.getHttpServer())
+      .get('/air-bnb/home/listings?category=House')
+      .expect(200);
+    expect(Array.isArray(res.body.listings)).toBe(true);
+    expect(res.body.listings.length).toBeGreaterThan(0);
+    for (const listing of res.body.listings) {
+      expect(listing.category).toBe('House');
+    }
+  });
+
+  it('toggling a favourite twice returns to the original state', async () => {
+    const host = await register('Host');
+    const guest = await register('Guest');
+    const listingId = await publish(host);
+    const toggle = () =>
+      request(app.getHttpServer())
+        .post(`/air-bnb/home/listings/${listingId}/toggle-favorite`)
+        .set('Authorization', `Bearer ${guest.token}`)
+        .expect(201);
+
+    const first = await toggle();
+    expect(first.body.favorites).toContain(listingId);
+
+    const second = await toggle();
+    expect(second.body.favorites).not.toContain(listingId);
+
+    const details = await request(app.getHttpServer())
+      .get(`/air-bnb/home/listing-details/${listingId}`)
+      .expect(200);
+    expect(details.body.listing.favourite_count).toBe(0);
+  });
+});

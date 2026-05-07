@@ -1,4 +1,14 @@
-import { Controller, Get, Post, Param, Query, Body, Req, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Controller,
+  Get,
+  Post,
+  Param,
+  Query,
+  Body,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { ListingsService } from './listings.service';
 import { JwtAuthGuard } from '../jwt-auth.guard';
 import { toPositiveInt } from '../common/query';
@@ -8,8 +18,19 @@ export class ListingsController {
   constructor(private readonly listingsService: ListingsService) {}
 
   @Get('listings')
-  async getListings(@Query('page') page: string, @Query('limit') limit: string, @Query('category') category: string) {
-    return this.listingsService.getListings(toPositiveInt(page, 1), toPositiveInt(limit, 10, 100), category);
+  async getListings(
+    @Query('page') page: string,
+    @Query('limit') limit: string,
+    @Query('category') category: string,
+  ) {
+    // ?category[$ne]=x arrives as an object; only a plain string is a valid filter.
+    if (category !== undefined && typeof (category as unknown) !== 'string')
+      throw new BadRequestException('Invalid category.');
+    return this.listingsService.getListings(
+      toPositiveInt(page, 1),
+      toPositiveInt(limit, 10, 100),
+      category,
+    );
   }
 
   @Get('listings/:id')
@@ -31,7 +52,10 @@ export class ListingsController {
 
   @Post('listings/:listingId/toggle-favorite')
   @UseGuards(JwtAuthGuard)
-  async toggleFavoriteListing(@Param('listingId') listingId: string, @Req() req: any) {
+  async toggleFavoriteListing(
+    @Param('listingId') listingId: string,
+    @Req() req: any,
+  ) {
     const userId = req.user.id;
     return this.listingsService.toggleFavoriteListing(userId, listingId);
   }

@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Listing } from '../schemas/listing.schema';
@@ -10,13 +14,16 @@ const MAX_FILTER_RESULTS = 200;
 
 // Numeric filter values arrive as strings from the query/body. 'Any' or junk means "no filter".
 function toNumber(value: unknown): number | undefined {
-  if (value === undefined || value === null || value === '' || value === 'Any') return undefined;
+  if (value === undefined || value === null || value === '' || value === 'Any')
+    return undefined;
   const n = Number(value);
   return Number.isFinite(n) ? n : undefined;
 }
 
 // Free-text filter: trimmed, length-capped, and escaped so it matches literally.
-function toText(value: unknown): { $regex: string; $options: string } | undefined {
+function toText(
+  value: unknown,
+): { $regex: string; $options: string } | undefined {
   if (typeof value !== 'string' || !value.trim()) return undefined;
   return { $regex: escapeRegex(value.trim().slice(0, 100)), $options: 'i' };
 }
@@ -30,14 +37,23 @@ function publicHost(host: User) {
 export class ListingsService {
   constructor(
     @InjectModel(Listing.name) private readonly listingModel: Model<Listing>,
-    @InjectModel(FavouriteListings.name) private readonly favouriteListingsModel: Model<FavouriteListings>,
+    @InjectModel(FavouriteListings.name)
+    private readonly favouriteListingsModel: Model<FavouriteListings>,
     @InjectModel(User.name) private readonly userModel: Model<User>,
   ) {}
 
-  async getListings(page: number = 1, limit: number = 10, category: string = 'All') {
+  async getListings(
+    page: number = 1,
+    limit: number = 10,
+    category: string = 'All',
+  ) {
     const skip = (page - 1) * limit;
     const query = category === 'All' ? {} : { category };
-    const listings = await this.listingModel.find(query).skip(skip).limit(limit).exec();
+    const listings = await this.listingModel
+      .find(query)
+      .skip(skip)
+      .limit(limit)
+      .exec();
     const totalListings = await this.listingModel.countDocuments(query).exec();
 
     return {
@@ -48,7 +64,16 @@ export class ListingsService {
   }
 
   async getListingsByFiltersFromClient(filters: any) {
-    const { title, suburb, country, minPrice, maxPrice, category, beds, bathrooms } = filters ?? {};
+    const {
+      title,
+      suburb,
+      country,
+      minPrice,
+      maxPrice,
+      category,
+      beds,
+      bathrooms,
+    } = filters ?? {};
     const query: any = {};
 
     const titleQuery = toText(title);
@@ -69,7 +94,8 @@ export class ListingsService {
       if (max !== undefined) query.price.$lte = max;
     }
 
-    if (typeof category === 'string' && category && category !== 'All') query.category = category;
+    if (typeof category === 'string' && category && category !== 'All')
+      query.category = category;
 
     // The schema field is `bedrooms`; clients send it as `beds`.
     const bedCount = toNumber(beds);
@@ -82,15 +108,21 @@ export class ListingsService {
   }
 
   async getListingById(listingId: string, userId: string) {
-    if (!isObjectId(listingId)) throw new BadRequestException('Invalid listing ID.');
+    if (!isObjectId(listingId))
+      throw new BadRequestException('Invalid listing ID.');
 
     const listing = await this.listingModel.findById(listingId).exec();
     if (!listing) throw new NotFoundException('Listing not found.');
 
-    const host = await this.userModel.findById(listing.hostID).select('createdAt username').exec();
+    const host = await this.userModel
+      .findById(listing.hostID)
+      .select('createdAt username')
+      .exec();
     if (!host) throw new NotFoundException('Host not found.');
 
-    const favouriteListings = await this.favouriteListingsModel.findById(userId).exec();
+    const favouriteListings = await this.favouriteListingsModel
+      .findById(userId)
+      .exec();
     const isLiked = favouriteListings?.favourites.includes(listingId) || false;
 
     return {
@@ -101,12 +133,16 @@ export class ListingsService {
   }
 
   async getListingByIdForUsers(listingId: string) {
-    if (!isObjectId(listingId)) throw new BadRequestException('Invalid listing ID.');
+    if (!isObjectId(listingId))
+      throw new BadRequestException('Invalid listing ID.');
 
     const listing = await this.listingModel.findById(listingId).exec();
     if (!listing) throw new NotFoundException('Listing not found.');
 
-    const host = await this.userModel.findById(listing.hostID).select('createdAt username').exec();
+    const host = await this.userModel
+      .findById(listing.hostID)
+      .select('createdAt username')
+      .exec();
     if (!host) throw new NotFoundException('Host not found.');
 
     return {
@@ -116,33 +152,56 @@ export class ListingsService {
   }
 
   async toggleFavoriteListing(userId: string, listingId: string) {
-    if (!isObjectId(listingId)) throw new NotFoundException('Listing not found.');
+    if (!isObjectId(listingId))
+      throw new NotFoundException('Listing not found.');
 
     const listing = await this.listingModel.findById(listingId).exec();
     if (!listing) throw new NotFoundException('Listing not found.');
 
-    let favouriteListings = await this.favouriteListingsModel.findById(userId).exec();
-    if (!favouriteListings) {
-      favouriteListings = new this.favouriteListingsModel({ _id: userId, favourites: [] });
-    }
+    // Atomic: the filter only matches when the listing is already a favourite, so the check and the removal cannot interleave.
+    const removed = await this.favouriteListingsModel
+      .findOneAndUpdate(
+        { _id: userId, favourites: listingId },
+        { $pull: { favourites: listingId } },
+        { new: true },
+      )
+      .exec();
+    const isFavorite = !!removed;
+    const doc = removed ?? (await this.addFavourite(userId, listingId));
 
-    const isFavorite = favouriteListings.favourites.includes(listingId);
-    if (isFavorite) {
-      favouriteListings.favourites = favouriteListings.favourites.filter((id) => id !== listingId);
-      listing.favourite_count = Math.max(0, (listing.favourite_count || 0) - 1);
-    } else {
-      favouriteListings.favourites.push(listingId);
-      listing.favourite_count = (listing.favourite_count || 0) + 1;
-    }
-
-    await favouriteListings.save();
-    await listing.save();
+    // $inc keeps the count correct under concurrent toggles; a removal never takes it below 0.
+    await this.listingModel
+      .updateOne(
+        isFavorite
+          ? { _id: listingId, favourite_count: { $gt: 0 } }
+          : { _id: listingId },
+        { $inc: { favourite_count: isFavorite ? -1 : 1 } },
+      )
+      .exec();
 
     return {
       message: isFavorite
         ? 'Listing removed from favorites.'
         : 'Listing added to favorites.',
-      favorites: favouriteListings.favourites,
+      favorites: doc.favourites,
     };
+  }
+
+  // Upsert creates the favourites document on a first favourite. Two first-time requests can race to insert and one gets E11000; the retry then updates the existing document.
+  private async addFavourite(userId: string, listingId: string) {
+    const add = () =>
+      this.favouriteListingsModel
+        .findOneAndUpdate(
+          { _id: userId },
+          { $addToSet: { favourites: listingId } },
+          { upsert: true, new: true },
+        )
+        .exec();
+    try {
+      return await add();
+    } catch (err: any) {
+      if (err?.code !== 11000) throw err;
+      return add();
+    }
   }
 }
