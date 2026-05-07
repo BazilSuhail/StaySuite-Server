@@ -1,4 +1,12 @@
-import { Controller, Post, Get, Body, Param, UseGuards, Req } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Get,
+  Body,
+  Param,
+  UseGuards,
+  Req,
+} from '@nestjs/common';
 import { GuestBookingsService } from './guestBooking.service';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import { FinalizeBookingDto } from './dto/finalize-booking.dto';
@@ -10,7 +18,10 @@ export class GuestBookingsController {
 
   @Post('create-booking')
   @UseGuards(JwtAuthGuard)
-  async createBooking(@Body() createBookingDto: CreateBookingDto, @Req() req: any) {
+  async createBooking(
+    @Body() createBookingDto: CreateBookingDto,
+    @Req() req: any,
+  ) {
     const userId = req.user.id;
     return this.guestBookingsService.createBooking(createBookingDto, userId);
   }
@@ -36,8 +47,14 @@ export class GuestBookingsController {
 
   @Post('finalize-booking')
   @UseGuards(JwtAuthGuard)
-  async finalizeBooking(@Body() finalizeBookingDto: FinalizeBookingDto, @Req() req: any) {
+  async finalizeBooking(
+    @Body() finalizeBookingDto: FinalizeBookingDto,
+    @Req() req: any,
+  ) {
     const userId = req.user.id;
-    return this.guestBookingsService.finalizeBooking(finalizeBookingDto, userId);
+    return this.guestBookingsService.finalizeBooking(
+      finalizeBookingDto,
+      userId,
+    );
   }
 }

@@ -1,9 +1,12 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import * as dotenv from 'dotenv';
+import { validateJwtSecret } from './config/validate-env';
 
 // Load environment variables
 dotenv.config();
+// Fail fast at startup if the JWT secret is missing (value is not logged).
+validateJwtSecret(process.env.JWT_SECRET);
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);

@@ -54,7 +54,12 @@ async function publish(host: { token: string }) {
   return String(res.body._id);
 }
 
-function bookingPayload(listingId: string, hostId: string, checkIn: string, checkOut: string) {
+function bookingPayload(
+  listingId: string,
+  hostId: string,
+  checkIn: string,
+  checkOut: string,
+) {
   return {
     listingId,
     hostId,
@@ -72,10 +77,14 @@ beforeAll(async () => {
   process.env.JWT_SECRET = 'test-secret';
   process.env.SERVER_URL = 'http://localhost:3001/';
   // Required after env is set: AppModule reads MONGODB_URI at import time.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { AppModule } = require('../src/app.module');
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  const moduleRef = await Test.createTestingModule({
+    imports: [AppModule],
+  }).compile();
   app = moduleRef.createNestApplication();
   await app.init();
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { HostBookings } = require('../src/schemas/hostBookings.schema');
   HostBookingsModel = moduleRef.get(getModelToken(HostBookings.name));
 });
@@ -119,7 +128,12 @@ describe('Host publishing', () => {
     await request(app.getHttpServer())
       .put(`/air-bnb/hosting/update-listing/${listingId}`)
       .set('Authorization', `Bearer ${owner.token}`)
-      .send({ name: 'Renamed', hostID: other.id, rating: 5, favourite_count: 999 })
+      .send({
+        name: 'Renamed',
+        hostID: other.id,
+        rating: 5,
+        favourite_count: 999,
+      })
       .expect(200);
 
     const details = await request(app.getHttpServer())
@@ -213,7 +227,7 @@ describe('Guest booking flow (client payload shape)', () => {
       .expect(400);
   });
 
-  it('host bookings list returns only that host\'s bookings', async () => {
+  it("host bookings list returns only that host's bookings", async () => {
     const host1 = await register('Host');
     const host2 = await register('Host');
     const guest = await register('Guest');
@@ -314,7 +328,6 @@ describe('Guest booking flow (client payload shape)', () => {
     const hostDoc = await HostBookingsModel.findById(host.id).exec();
     expect(hostDoc.bookingsMade).toBe(1);
   });
-
 });
 
 describe('Guest details and booking details (now authenticated)', () => {
@@ -422,7 +435,14 @@ describe('Search and listings', () => {
     await publish(host);
     const res = await request(app.getHttpServer())
       .post('/air-bnb/home/filtered-listings')
-      .send({ title: '(a', suburb: '[', minPrice: '0', maxPrice: '5000', beds: '1', bathrooms: 'Any' })
+      .send({
+        title: '(a',
+        suburb: '[',
+        minPrice: '0',
+        maxPrice: '5000',
+        beds: '1',
+        bathrooms: 'Any',
+      })
       .expect(201);
     expect(Array.isArray(res.body)).toBe(true);
   });
@@ -448,7 +468,9 @@ describe('Search and listings', () => {
   });
 
   it('listing pagination works without page/limit', async () => {
-    const res = await request(app.getHttpServer()).get('/air-bnb/home/listings').expect(200);
+    const res = await request(app.getHttpServer())
+      .get('/air-bnb/home/listings')
+      .expect(200);
     expect(res.body.currentPage).toBe(1);
     expect(Array.isArray(res.body.listings)).toBe(true);
   });
@@ -467,6 +489,68 @@ describe('Search and listings', () => {
       .expect(200);
     expect(count.body.reviewCount).toBe(1);
     expect(count.body.averageRating).toBe(4);
+  });
+});
+
+function addDays(iso: string, days: number) {
+  const d = new Date(iso + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+describe('Booking input limits', () => {
+  it('rejects a check-in date in the past', async () => {
+    const host = await register('Host');
+    const guest = await register('Guest');
+    const listingId = await publish(host);
+    await request(app.getHttpServer())
+      .post('/air-bnb/reservation/create-booking')
+      .set('Authorization', `Bearer ${guest.token}`)
+      .send(bookingPayload(listingId, host.id, '2020-01-01', '2020-01-03'))
+      .expect(400);
+  });
+
+  it('rejects a stay longer than 90 nights and allows exactly 90', async () => {
+    const host = await register('Host');
+    const guest = await register('Guest');
+    const listingId = await publish(host);
+    const checkIn = '2027-01-01';
+    await request(app.getHttpServer())
+      .post('/air-bnb/reservation/create-booking')
+      .set('Authorization', `Bearer ${guest.token}`)
+      .send(bookingPayload(listingId, host.id, checkIn, addDays(checkIn, 91)))
+      .expect(400);
+    await request(app.getHttpServer())
+      .post('/air-bnb/reservation/create-booking')
+      .set('Authorization', `Bearer ${guest.token}`)
+      .send(bookingPayload(listingId, host.id, checkIn, addDays(checkIn, 90)))
+      .expect(201);
+  });
+
+  it('rejects a zero or negative total amount', async () => {
+    const host = await register('Host');
+    const guest = await register('Guest');
+    const listingId = await publish(host);
+    for (const totalAmount of [0, -5]) {
+      await request(app.getHttpServer())
+        .post('/air-bnb/reservation/create-booking')
+        .set('Authorization', `Bearer ${guest.token}`)
+        .send({
+          ...bookingPayload(listingId, host.id, '2027-12-01', '2027-12-03'),
+          totalAmount,
+        })
+        .expect(400);
+    }
+  });
+
+  it('rejects a host booking their own listing', async () => {
+    const host = await register('Host');
+    const listingId = await publish(host);
+    await request(app.getHttpServer())
+      .post('/air-bnb/reservation/create-booking')
+      .set('Authorization', `Bearer ${host.token}`)
+      .send(bookingPayload(listingId, host.id, '2027-12-10', '2027-12-12'))
+      .expect(400);
   });
 });
 

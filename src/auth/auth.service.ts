@@ -3,7 +3,11 @@ import { JwtService } from '@nestjs/jwt';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import * as bcrypt from 'bcryptjs';
+import { randomBytes } from 'crypto';
 import { User } from '../schemas/user.schema';
+
+// Compared against when the email is unknown or has no hash, so response time does not reveal which emails exist.
+const DUMMY_HASH = bcrypt.hashSync(randomBytes(16).toString('hex'), 10);
 
 @Injectable()
 export class AuthService {
@@ -14,9 +18,15 @@ export class AuthService {
 
   async register(registerDto: any) {
     const { password, fullName } = registerDto ?? {};
-    const email = typeof registerDto?.email === 'string' ? registerDto.email.trim().toLowerCase() : '';
+    const email =
+      typeof registerDto?.email === 'string'
+        ? registerDto.email.trim().toLowerCase()
+        : '';
     if (!email || typeof password !== 'string' || !password) {
       throw new BadRequestException('Email and password are required.');
+    }
+    if (typeof fullName !== 'string' || !fullName.trim()) {
+      throw new BadRequestException('Full name is required.');
     }
     // Anyone may sign up as a Host or a Guest; any other value falls back to Guest.
     const role = registerDto.role === 'Host' ? 'Host' : 'Guest';
@@ -38,32 +48,36 @@ export class AuthService {
     try {
       await newUser.save();
     } catch (err) {
-      if (err?.code === 11000) throw new BadRequestException('User already exists');
+      if (err?.code === 11000)
+        throw new BadRequestException('User already exists');
       throw err;
     }
     return { message: 'User registered successfully' };
   }
 
   async login(loginDto: any) {
-    const email = typeof loginDto?.email === 'string' ? loginDto.email.trim().toLowerCase() : '';
+    const email =
+      typeof loginDto?.email === 'string'
+        ? loginDto.email.trim().toLowerCase()
+        : '';
     const password = loginDto?.password;
     if (!email || typeof password !== 'string') {
       throw new BadRequestException('Invalid credentials');
     }
 
     const user = await this.userModel.findOne({ email }).exec();
-    if (!user) {
-      throw new BadRequestException('Invalid credentials');
-    }
-
-    const isPasswordValid = await bcrypt.compare(password, user.password);
-    if (!isPasswordValid) {
+    // Always run one bcrypt compare, so unknown emails and legacy users without a hash take the same time.
+    const isPasswordValid = await bcrypt.compare(
+      password,
+      user?.password || DUMMY_HASH,
+    );
+    if (!user || !user.password || !isPasswordValid) {
       throw new BadRequestException('Invalid credentials');
     }
 
     const token = this.jwtService.sign(
       { id: user._id, role: user.role },
-      { secret: process.env.JWT_SECRET }
+      { secret: process.env.JWT_SECRET },
     );
 
     return { token };

@@ -5,18 +5,29 @@ import { GuestBookingsService } from './guestBooking.service';
 
 import { Booking, BookingSchema } from '../schemas/booking.schema';
 import { Listing, ListingSchema } from '../schemas/listing.schema';
-import { GuestBookings, GuestBookingSchema } from '../schemas/guestBookings.schema';
-import { HostBookings, HostBookingSchema } from '../schemas/hostBookings.schema';
-import { ListingBooking, ListingBookingSchema } from '../schemas/listingBookings.schema';
+import {
+  GuestBookings,
+  GuestBookingSchema,
+} from '../schemas/guestBookings.schema';
+import {
+  HostBookings,
+  HostBookingSchema,
+} from '../schemas/hostBookings.schema';
+import {
+  ListingBooking,
+  ListingBookingSchema,
+} from '../schemas/listingBookings.schema';
 
 import { JwtModule } from '@nestjs/jwt';
 import { SocketModule } from '../socket.module';
-import { Notification, NotificationSchema } from '../schemas/notifications.schema';
+import {
+  Notification,
+  NotificationSchema,
+} from '../schemas/notifications.schema';
 
 @Module({
   imports: [
     JwtModule.register({
-      secret: process.env.JWT_SECRET,
       signOptions: { expiresIn: '6h' },
     }),
     SocketModule,
@@ -32,4 +43,4 @@ import { Notification, NotificationSchema } from '../schemas/notifications.schem
   controllers: [GuestBookingsController],
   providers: [GuestBookingsService],
 })
-export class GuestBookingsModule { }
+export class GuestBookingsModule {}

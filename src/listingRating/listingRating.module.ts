@@ -3,14 +3,16 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { ListingRatingController } from './listingRating.controller';
 import { ListingRatingService } from './listingRating.service';
 import { Listing, ListingSchema } from '../schemas/listing.schema';
-import { ListingReview, ListingReviewSchema } from '../schemas/listingReviews.schema';
+import {
+  ListingReview,
+  ListingReviewSchema,
+} from '../schemas/listingReviews.schema';
 import { User, UserSchema } from '../schemas/user.schema';
 import { JwtModule } from '@nestjs/jwt';
 
 @Module({
   imports: [
     JwtModule.register({
-      secret: process.env.JWT_SECRET,
       signOptions: { expiresIn: '6h' },
     }),
     MongooseModule.forFeature([
@@ -22,4 +24,4 @@ import { JwtModule } from '@nestjs/jwt';
   controllers: [ListingRatingController],
   providers: [ListingRatingService],
 })
-export class ListingRatingModule { }
+export class ListingRatingModule {}

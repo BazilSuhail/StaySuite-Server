@@ -1,4 +1,10 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { CreateBookingDto } from './dto/create-booking.dto';
@@ -11,27 +17,44 @@ import { ListingBooking } from '../schemas/listingBookings.schema';
 import { Notification } from '../schemas/notifications.schema';
 import { SocketGateway } from '../socket-gateway';
 import { isObjectId } from '../common/query';
+import { clampBlockedRange, enumerateDays } from './blocked-dates.util';
 
 // Upserts create the per-user / per-listing documents on first use, so new accounts can book.
 const UPSERT = { upsert: true, setDefaultsOnInsert: true };
+
+// Longest allowed stay. Keeps getBlockedDates from expanding one booking into millions of dates.
+export const MAX_STAY_NIGHTS = 90;
 
 @Injectable()
 export class GuestBookingsService {
   constructor(
     @InjectModel(Booking.name) private readonly bookingModel: Model<Booking>,
     @InjectModel(Listing.name) private readonly listingModel: Model<Listing>,
-    @InjectModel(GuestBookings.name) private readonly guestBookingModel: Model<GuestBookings>,
-    @InjectModel(HostBookings.name) private readonly hostBookingModel: Model<HostBookings>,
-    @InjectModel(ListingBooking.name) private readonly listingBookingModel: Model<ListingBooking>,
-    @InjectModel(Notification.name) private readonly notificationModel: Model<Notification>,
+    @InjectModel(GuestBookings.name)
+    private readonly guestBookingModel: Model<GuestBookings>,
+    @InjectModel(HostBookings.name)
+    private readonly hostBookingModel: Model<HostBookings>,
+    @InjectModel(ListingBooking.name)
+    private readonly listingBookingModel: Model<ListingBooking>,
+    @InjectModel(Notification.name)
+    private readonly notificationModel: Model<Notification>,
     private readonly socketGateway: SocketGateway,
   ) {}
 
   // Create a new booking. The host and price-relevant data come from the server, not the client.
   async createBooking(createBookingDto: CreateBookingDto, userId: string) {
-    const { listingId, checkIn, checkOut, guests, totalAmount, specialRequests } = createBookingDto;
+    const {
+      listingId,
+      checkIn,
+      checkOut,
+      guests,
+      totalAmount,
+      specialRequests,
+    } = createBookingDto;
 
-    const listing = isObjectId(listingId) ? await this.listingModel.findById(listingId).exec() : null;
+    const listing = isObjectId(listingId)
+      ? await this.listingModel.findById(listingId).exec()
+      : null;
     if (!listing) throw new NotFoundException('Listing not found');
 
     const start = new Date(checkIn);
@@ -39,10 +62,29 @@ export class GuestBookingsService {
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
       throw new BadRequestException('Invalid check-in or check-out date.');
     }
-    if (end <= start) throw new BadRequestException('Check-out must be after check-in.');
+    if (end <= start)
+      throw new BadRequestException('Check-out must be after check-in.');
+
+    // Compared against UTC midnight, the same UTC day basis as the stored ISO dates.
+    const todayUtc = new Date();
+    todayUtc.setUTCHours(0, 0, 0, 0);
+    if (start < todayUtc)
+      throw new BadRequestException('Check-in cannot be in the past.');
+
+    const nights = Math.ceil(
+      (end.getTime() - start.getTime()) / (24 * 60 * 60 * 1000),
+    );
+    if (nights > MAX_STAY_NIGHTS)
+      throw new BadRequestException(
+        `Stays cannot be longer than ${MAX_STAY_NIGHTS} nights.`,
+      );
 
     const amount = Number(totalAmount);
-    if (!Number.isFinite(amount) || amount < 0) throw new BadRequestException('Invalid total amount.');
+    if (!Number.isFinite(amount) || amount <= 0)
+      throw new BadRequestException('Invalid total amount.');
+
+    if (String(listing.hostID) === userId)
+      throw new BadRequestException('You cannot book your own listing.');
 
     // Same-day turnover is allowed (a stay may end on the day another begins).
     // shortcut: check-then-insert is not atomic, two simultaneous requests can both pass; add a unique index or transaction to close it.
@@ -54,7 +96,10 @@ export class GuestBookingsService {
     });
     if (overlap) throw new ConflictException('These dates are already booked.');
 
-    const guestCounts = typeof guests === 'number' ? { adults: guests, children: 0, infants: 0 } : guests;
+    const guestCounts =
+      typeof guests === 'number'
+        ? { adults: guests, children: 0, infants: 0 }
+        : guests;
 
     const booking = await new this.bookingModel({
       listingId,
@@ -69,8 +114,16 @@ export class GuestBookingsService {
     const hostId = String(listing.hostID);
 
     await Promise.all([
-      this.listingBookingModel.updateOne({ _id: listingId }, { $push: { bookings: bookingId } }, UPSERT),
-      this.guestBookingModel.updateOne({ _id: userId }, { $push: { bookings: bookingId } }, UPSERT),
+      this.listingBookingModel.updateOne(
+        { _id: listingId },
+        { $push: { bookings: bookingId } },
+        UPSERT,
+      ),
+      this.guestBookingModel.updateOne(
+        { _id: userId },
+        { $push: { bookings: bookingId } },
+        UPSERT,
+      ),
       this.hostBookingModel.updateOne(
         { _id: hostId },
         { $push: { bookings: bookingId }, $inc: { bookingsMade: 1 } },
@@ -85,7 +138,11 @@ export class GuestBookingsService {
       listing_Id: listingId,
       bookingId: booking._id,
     };
-    await this.notificationModel.updateOne({ _id: hostId }, { $push: { notifications: message } }, UPSERT);
+    await this.notificationModel.updateOne(
+      { _id: hostId },
+      { $push: { notifications: message } },
+      UPSERT,
+    );
     this.socketGateway.sendMessageToUser(hostId, message);
 
     return { message: 'Booking created successfully!', booking };
@@ -93,18 +150,20 @@ export class GuestBookingsService {
 
   // Blocked dates for a listing, derived from its bookings (rejected ones do not block).
   async getBlockedDates(listingId: string) {
-    if (!isObjectId(listingId)) throw new NotFoundException('Listing not found');
+    if (!isObjectId(listingId))
+      throw new NotFoundException('Listing not found');
 
-    const bookings = await this.bookingModel.find({ listingId, status: { $ne: 'rejected' } }).exec();
+    const bookings = await this.bookingModel
+      .find({ listingId, status: { $ne: 'rejected' } })
+      .exec();
 
+    // Clamped to a window from today, so a far-future or far-past booking cannot expand into millions of dates.
     const blockedDates = bookings.flatMap((booking) => {
-      const dates = [];
-      const current = new Date(booking.checkIn);
-      while (current <= new Date(booking.checkOut)) {
-        dates.push(new Date(current));
-        current.setDate(current.getDate() + 1);
-      }
-      return dates;
+      const { start, end } = clampBlockedRange(
+        new Date(booking.checkIn),
+        new Date(booking.checkOut),
+      );
+      return enumerateDays(start, end);
     });
 
     return { blockedDates };
@@ -120,7 +179,10 @@ export class GuestBookingsService {
         const booking = await this.bookingModel.findById(bookingId).exec();
         if (!booking) return null;
 
-        const listing = await this.listingModel.findById(booking.listingId).select('name property_type bedrooms bathrooms').exec();
+        const listing = await this.listingModel
+          .findById(booking.listingId)
+          .select('name property_type bedrooms bathrooms')
+          .exec();
         return {
           ...booking.toObject(),
           listing: listing ? listing.toObject() : null,
@@ -142,13 +204,20 @@ export class GuestBookingsService {
   }
 
   // Finalize a booking: only the guest who made it can do this, and only once.
-  async finalizeBooking(finalizeBookingDto: FinalizeBookingDto, userId: string) {
+  async finalizeBooking(
+    finalizeBookingDto: FinalizeBookingDto,
+    userId: string,
+  ) {
     const { bookingId } = finalizeBookingDto;
 
-    const booking = isObjectId(bookingId) ? await this.bookingModel.findById(bookingId).exec() : null;
+    const booking = isObjectId(bookingId)
+      ? await this.bookingModel.findById(bookingId).exec()
+      : null;
     if (!booking) throw new NotFoundException('Booking not found');
     if (String(booking.userID) !== userId) {
-      throw new ForbiddenException('Only the guest who made this booking can finalize it.');
+      throw new ForbiddenException(
+        'Only the guest who made this booking can finalize it.',
+      );
     }
 
     const guestBooking = await this.guestBookingModel.findById(userId).exec();
@@ -172,7 +241,10 @@ export class GuestBookingsService {
 
     await this.guestBookingModel.updateOne(
       { _id: userId },
-      { $pull: { bookings: bookingId }, $push: { bookingHistory: bookingObject } },
+      {
+        $pull: { bookings: bookingId },
+        $push: { bookingHistory: bookingObject },
+      },
       UPSERT,
     );
     await this.listingBookingModel.updateOne(
@@ -181,8 +253,12 @@ export class GuestBookingsService {
       UPSERT,
     );
     // The host's bookingsMade was already counted when the booking was created, so it is not incremented here.
-    await this.listingModel.updateOne({ _id: listing._id }, { $inc: { bookingsMade: 1 } }).exec();
-    await this.hostBookingModel.updateOne({ _id: listing.hostID }, { $pull: { bookings: bookingId } }).exec();
+    await this.listingModel
+      .updateOne({ _id: listing._id }, { $inc: { bookingsMade: 1 } })
+      .exec();
+    await this.hostBookingModel
+      .updateOne({ _id: listing.hostID }, { $pull: { bookings: bookingId } })
+      .exec();
 
     return { message: 'Booking finalized successfully.' };
   }

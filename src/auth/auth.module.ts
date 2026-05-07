@@ -9,7 +9,6 @@ import { User, UserSchema } from '../schemas/user.schema';
   imports: [
     MongooseModule.forFeature([{ name: User.name, schema: UserSchema }]),
     JwtModule.register({
-      secret: process.env.JWT_SECRET,
       signOptions: { expiresIn: '6h' },
     }),
   ],

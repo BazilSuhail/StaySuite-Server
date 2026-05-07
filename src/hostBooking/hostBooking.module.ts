@@ -4,8 +4,14 @@ import { HostBookingsController } from './hostBooking.controller';
 import { HostBookingsService } from './hostBooking.service';
 import { Booking, BookingSchema } from '../schemas/booking.schema';
 import { Listing, ListingSchema } from '../schemas/listing.schema';
-import { HostBookings, HostBookingSchema } from '../schemas/hostBookings.schema';
-import { Notification, NotificationSchema } from '../schemas/notifications.schema';
+import {
+  HostBookings,
+  HostBookingSchema,
+} from '../schemas/hostBookings.schema';
+import {
+  Notification,
+  NotificationSchema,
+} from '../schemas/notifications.schema';
 import { User, UserSchema } from '../schemas/user.schema';
 import { SocketModule } from '../socket.module';
 import { JwtModule } from '@nestjs/jwt';
@@ -13,7 +19,6 @@ import { JwtModule } from '@nestjs/jwt';
 @Module({
   imports: [
     JwtModule.register({
-      secret: process.env.JWT_SECRET,
       signOptions: { expiresIn: '6h' },
     }),
     SocketModule,
@@ -28,4 +33,4 @@ import { JwtModule } from '@nestjs/jwt';
   controllers: [HostBookingsController],
   providers: [HostBookingsService],
 })
-export class HostBookingsModule { }
+export class HostBookingsModule {}
